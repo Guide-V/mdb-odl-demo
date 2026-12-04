@@ -2,8 +2,9 @@
 // Indexes and the Atlas Search index are added with the projector.
 
 import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { MongoClient } from "mongodb";
-import { RAW_DB, RAW_TABLES } from "./tables.js";
+import { ODL_DB, RAW_DB, RAW_TABLES } from "./tables.js";
 
 const connectUrl = process.env.CONNECT_URL || "http://connect:8083";
 const mongoUri = process.env.MONGODB_URI || "mongodb://admin:admin@atlas:27017/?directConnection=true&authSource=admin";
@@ -136,6 +137,43 @@ async function waitUntilRunning(name) {
   throw new Error(`${name} did not reach RUNNING (${last})`);
 }
 
+export async function ensureCustomer360(odl, raw) {
+  for (const name of RAW_TABLES) {
+    try {
+      await raw.command({
+        collMod: name,
+        changeStreamPreAndPostImages: { enabled: true },
+      });
+    } catch (error) {
+      log(`pre-image ${name}: ${error.message}`);
+    }
+  }
+  const customer360 = odl.collection("customer360");
+  await customer360.createIndex({ nationalId: 1 }, { unique: true, sparse: true, name: "national_id" });
+  await customer360.createIndex({ accountNo: 1 }, { unique: true, name: "account_no" });
+  await customer360.createIndex({ mobiles: 1 }, { name: "mobiles" });
+  await customer360.createIndex({ baNumbers: 1 }, { name: "ba_numbers" });
+  try {
+    await customer360.createSearchIndex({
+      name: "customer360_name_th",
+      definition: {
+        mappings: {
+          dynamic: false,
+          fields: {
+            name: { type: "string", analyzer: "lucene.thai" },
+          },
+        },
+      },
+    });
+    log("created Atlas Search index customer360_name_th");
+  } catch (error) {
+    const message = String(error.message || error);
+    if (!/already exists|IndexAlreadyExists|equivalent index/i.test(message)) {
+      log(`search index not created yet: ${message}`);
+    }
+  }
+}
+
 async function main() {
   process.env.DBZ_PASSWORD ||= "Dbz26ai1";
   process.env.MONGODB_URI ||= mongoUri;
@@ -165,10 +203,19 @@ async function main() {
   for (const name of names) {
     await waitUntilRunning(name);
   }
+  const odlClient = new MongoClient(mongoUri);
+  await odlClient.connect();
+  try {
+    await ensureCustomer360(odlClient.db(ODL_DB), odlClient.db(RAW_DB));
+  } finally {
+    await odlClient.close();
+  }
   log("connectors registered");
 }
 
-main().catch((error) => {
-  console.error(`telco-odl: init failed: ${error.stack || error.message}`);
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(`telco-odl: init failed: ${error.stack || error.message}`);
+    process.exit(1);
+  });
+}

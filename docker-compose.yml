@@ -159,6 +159,19 @@ services:
       - ./odl/src:/opt/odl/src:ro
     restart: "no"
 
+  projector:
+    image: telco-odl-init:local
+    command: ["node", "src/projector.js"]
+    depends_on:
+      atlas:
+        condition: service_healthy
+    environment:
+      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@atlas:27017/?directConnection=true&authSource=admin
+      PROJECTOR_BATCH_MS: "200"
+    volumes:
+      - ./odl/src:/opt/odl/src:ro
+    restart: unless-stopped
+
 volumes:
   oracle-data:
     name: telco-odl-oracle-data
