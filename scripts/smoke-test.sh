@@ -1,3 +1,167 @@
 #!/usr/bin/env bash
-echo "smoke-test.sh is implemented in a later change (end-to-end checks for both stages)." >&2
-exit 2
+# End-to-end checks for both stages. The stack must already be up.
+set -euo pipefail
+
+BASE="${ODL_URL:-http://localhost:3000}"
+CONNECT="${CONNECT_URL:-http://localhost:8083}"
+PROBE_CUSTOMER="CA00000010"
+PROBE_ASSET="AJ00000010"
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || fail "missing $1"
+}
+
+need curl
+need jq
+need python3
+
+code_of() {
+  local method="$1" path="$2" body="${3:-}"
+  if [[ -n "$body" ]]; then
+    curl -sS -o "$WORK/body.json" -w "%{http_code}" -X "$method" \
+      -H "content-type: application/json" -d "$body" "$BASE$path"
+  else
+    curl -sS -o "$WORK/body.json" -w "%{http_code}" -X "$method" "$BASE$path"
+  fi
+}
+
+expect() {
+  local want="$1" id="$2" statement="$3"
+  local got id_got statement_got
+  got="$(cat "$WORK/body.json")"
+  id_got="$(jq -r '.errorDetails[0].id // empty' <<<"$got")"
+  statement_got="$(jq -r '.errorDetails[0].statement // empty' <<<"$got")"
+  [[ "$id_got" == "$id" && "$statement_got" == "$statement" ]] \
+    || fail "expected $want $id ($statement), got $(cat "$WORK/body.json")"
+  echo "ok: $want $id"
+}
+
+asset_status() {
+  curl -sf "$BASE/api/customer360?id=$PROBE_CUSTOMER" \
+    | jq -r --arg id "$PROBE_ASSET" '
+        .customer.billingAccounts[].serviceAccounts[].assets[]
+        | select(.rowId == $id) | .status'
+}
+
+wait_for_status() {
+  local want="$1" seen="" i
+  for i in $(seq 1 40); do
+    seen="$(asset_status || true)"
+    [[ "$seen" == "$want" ]] && return 0
+    sleep 0.5
+  done
+  fail "asset $PROBE_ASSET stayed '$seen', wanted '$want'"
+}
+
+WORK="$(mktemp -d)"
+ORIGINAL_STATUS=""
+restore() {
+  if [[ -n "${ORIGINAL_STATUS}" ]]; then
+    curl -sf -X POST -H "content-type: application/json" \
+      -d "{\"rowId\":\"${PROBE_ASSET}\",\"status\":\"${ORIGINAL_STATUS}\"}" \
+      "$BASE/api/oracle/asset-status" >/dev/null || true
+  fi
+  rm -rf "$WORK"
+}
+trap restore EXIT
+
+echo "== stage 1: landing zone and Customer 360 =="
+
+states="$(curl -sf "$CONNECT/connectors?expand=status" | jq -r '.[] | "\(.status.name) \(.status.connector.state) \(.status.tasks[0].state // "none")"')"
+[[ -n "$states" ]] || fail "no connectors registered"
+while read -r name connector task; do
+  [[ "$connector" == "RUNNING" && "$task" == "RUNNING" ]] || fail "$name is $connector/$task"
+  echo "ok: connector $name RUNNING"
+done <<<"$states"
+
+curl -sf "$BASE/api/samples" | jq -e 'map(.accountId) | index("CA00000001") != null' >/dev/null \
+  || fail "sample CA00000001 missing"
+echo "ok: samples"
+
+search="$(curl -sf --get "$BASE/api/search" --data-urlencode "q=สมชาย")"
+[[ "$(jq -r '.source' <<<"$search")" == "search" ]] || fail "name search did not use Atlas Search"
+[[ "$(jq -r '.customers | length' <<<"$search")" -ge 1 ]] || fail "สมชาย returned no customers"
+echo "ok: Atlas Search สมชาย"
+
+read="$(curl -sf "$BASE/api/customer360?id=CA00000020")"
+[[ "$(jq -r '.customer.name' <<<"$read")" == "สุภา นาคินทร์" ]] || fail "unexpected customer name"
+[[ "$(jq -r '.legacy | length' <<<"$read")" -ge 2 ]] || fail "legacy join returned fewer than 2 rows"
+[[ "$(jq -r '.timings.customerMs' <<<"$read")" =~ ^[0-9]+$ ]] || fail "missing customer timing"
+echo "ok: legacy join and Customer 360 for CA00000020"
+
+ORIGINAL_STATUS="$(asset_status)"
+[[ -n "$ORIGINAL_STATUS" && "$ORIGINAL_STATUS" != "null" ]] || fail "probe asset $PROBE_ASSET not found"
+TARGET="Suspend - Debt"
+[[ "$ORIGINAL_STATUS" == "$TARGET" ]] && TARGET="Active"
+curl -sf -X POST -H "content-type: application/json" \
+  -d "{\"rowId\":\"$PROBE_ASSET\",\"status\":\"$TARGET\"}" \
+  "$BASE/api/oracle/asset-status" | jq -e '.updated == 1' >/dev/null \
+  || fail "Oracle did not update $PROBE_ASSET"
+wait_for_status "$TARGET"
+echo "ok: Oracle update of $PROBE_ASSET reached Customer 360 as $TARGET"
+curl -sf -X POST -H "content-type: application/json" \
+  -d "{\"rowId\":\"$PROBE_ASSET\",\"status\":\"$ORIGINAL_STATUS\"}" \
+  "$BASE/api/oracle/asset-status" >/dev/null
+wait_for_status "$ORIGINAL_STATUS"
+ORIGINAL_STATUS=""
+echo "ok: probe asset restored"
+
+echo "== stage 2: MongoDB-first create and sync-back =="
+
+status="$(code_of POST /customer-account/v3/customer/accounts \
+  '{"activity":"Prospect","idCardNum":"1100400000014","firstName":"A","lastName":"B","houseNo":"1","zipcode":"10330"}')"
+[[ "$status" == "422" ]] || fail "bad national ID returned $status"
+expect 422 EB0048 "National ID checksum is not valid"
+
+status="$(code_of POST /customer-account/v3/customer/accounts \
+  '{"activity":"New","idCardNum":"1100400000013","firstName":"A","lastName":"B","houseNo":"1","zipcode":"10330"}')"
+[[ "$status" == "400" ]] || fail "activity New returned $status"
+expect 400 EX5007 "Activity New is not supported"
+
+NID="$(python3 - <<'PY'
+import random
+body = "89" + "".join(str(random.randint(0, 9)) for _ in range(10))
+total = sum(int(body[i]) * (13 - i) for i in range(12))
+print(body + str((11 - (total % 11)) % 10))
+PY
+)"
+
+status="$(code_of POST /customer-account/v3/customer/accounts \
+  "{\"activity\":\"Prospect\",\"idCardNum\":\"$NID\",\"firstName\":\"A\",\"lastName\":\"B\",\"houseNo\":\"1\",\"zipcode\":\"99999\"}")"
+[[ "$status" == "422" ]] || fail "unknown zip returned $status"
+expect 422 EX0023 "Zipcode was not found"
+
+status="$(code_of POST /customer-account/v3/customer/accounts \
+  "{\"activity\":\"Prospect\",\"idCardNum\":\"$NID\",\"firstName\":\"ควัน\",\"lastName\":\"ทดสอบ\",\"houseNo\":\"1/1\",\"zipcode\":\"10330\"}")"
+[[ "$status" == "200" ]] || fail "create returned $status $(cat "$WORK/body.json")"
+account_no="$(jq -r '.accountNo' "$WORK/body.json")"
+account_id="$(jq -r '.accountId' "$WORK/body.json")"
+[[ "$account_no" =~ ^4269[0-9]{10}$ ]] || fail "account number $account_no is outside the ODL range"
+[[ "$account_id" == OD* ]] || fail "account id $account_id"
+echo "ok: created $account_no"
+
+ready=""
+for _ in $(seq 1 40); do
+  curl -sf "$BASE/api/timeline?accountId=$account_id" >"$WORK/timeline.json"
+  if jq -e '.mongoCommitted and .oracleWritten and .cdcCaptured and .outboxStatus == "DONE"' "$WORK/timeline.json" >/dev/null; then
+    ready=yes
+    break
+  fi
+  sleep 0.5
+done
+[[ -n "$ready" ]] || fail "timeline did not complete: $(cat "$WORK/timeline.json")"
+jq -e --arg id "$account_id" '.oracleRows.account[0].ROW_ID == $id and .oracleRows.account[0].STATUS_CD == "Prospect"' "$WORK/timeline.json" >/dev/null \
+  || fail "Oracle row missing for $account_id"
+echo "ok: outbox merged and CDC captured $account_id"
+
+status="$(code_of POST /customer-account/v3/customer/accounts \
+  "{\"activity\":\"Prospect\",\"idCardNum\":\"$NID\",\"firstName\":\"ควัน\",\"lastName\":\"ทดสอบ\",\"houseNo\":\"1/1\",\"zipcode\":\"10330\"}")"
+[[ "$status" == "422" ]] || fail "duplicate returned $status"
+expect 422 EB0698 "Failed Qualification"
+
+echo "smoke-test passed"

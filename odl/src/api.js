@@ -267,6 +267,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/customer360") {
+      const readStarted = Date.now();
       const id = url.searchParams.get("id");
       const doc = id
         ? await customer360.findOne({ _id: id })
@@ -281,9 +282,29 @@ const server = createServer(async (req, res) => {
         send(res, 404, { message: "Customer was not found" });
         return;
       }
+      const customerMs = Date.now() - readStarted;
       let legacy = [];
+      const legacyStarted = Date.now();
       try { legacy = await legacyRows(doc._id); } catch (error) { legacy = [{ error: error.message }]; }
-      send(res, 200, { customer: doc, legacy });
+      send(res, 200, {
+        customer: doc,
+        legacy,
+        timings: { customerMs, legacyMs: Date.now() - legacyStarted },
+      });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/outbox") {
+      const events = await outbox.find({}, { projection: { payload: 0 } })
+        .sort({ createdAt: -1 })
+        .limit(8)
+        .toArray();
+      send(res, 200, events.map((event) => ({
+        accountId: event.accountId,
+        accountNo: event.accountNo,
+        status: event.status,
+        attempts: event.attempts || 0,
+        lastError: event.lastError || null,
+      })));
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/timeline") {
