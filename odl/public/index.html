@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Telco ODL</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23a8642a'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="mark">ODL</span>
+      <div>
+        <h1>Operational Data Layer</h1>
+        <p>CustomerProfileDB stays the system of record. New channels write to MongoDB first.</p>
+      </div>
+    </div>
+    <nav class="tabs" aria-label="Demo sections">
+      <button type="button" id="tab-read" data-tab="read" aria-controls="panel-read">1 · Customer 360</button>
+      <button type="button" id="tab-change" data-tab="change" aria-controls="panel-change">2 · Legacy change</button>
+      <button type="button" id="tab-write" data-tab="write" aria-controls="panel-write">3 · Create account</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="panel-read" class="panel" data-panel="read">
+      <aside class="picker">
+        <label for="search">Search a Thai name</label>
+        <form id="search-form">
+          <input id="search" name="q" value="สมชาย" autocomplete="off">
+          <button type="submit">Search</button>
+        </form>
+        <p id="search-source" class="hint"></p>
+        <div id="search-results" class="stack"></div>
+        <h2>Samples</h2>
+        <div id="samples" class="stack"></div>
+      </aside>
+      <div class="split">
+        <article class="sheet">
+          <header>
+            <h2>Oracle · 8 joins, 6 tables</h2>
+            <p id="legacy-meta" class="hint">Flattened rows the legacy app has to reassemble.</p>
+          </header>
+          <div class="scroll">
+            <table id="legacy-table">
+              <thead>
+                <tr>
+                  <th>Customer</th>
+                  <th>Name</th>
+                  <th>Billing</th>
+                  <th>Cycle</th>
+                  <th>Service</th>
+                  <th>Mobile</th>
+                  <th>Status</th>
+                  <th>Address</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </article>
+        <article class="sheet">
+          <header>
+            <h2>MongoDB · one document</h2>
+            <p id="doc-meta" class="hint">A single indexed read, ready to render.</p>
+          </header>
+          <div id="doc-card" class="card"></div>
+        </article>
+      </div>
+    </section>
+
+    <section id="panel-change" class="panel" data-panel="change" hidden>
+      <article class="sheet change">
+        <header>
+          <h2>Update in Oracle</h2>
+          <p class="hint" id="change-who">Pick a customer on tab 1. This writes straight to CustomerProfileDB. The ODL is not called.</p>
+        </header>
+        <form id="change-form" class="change-form">
+          <label>Mobile
+            <input id="change-mobile" readonly>
+          </label>
+          <label>Line
+            <select id="change-asset"></select>
+          </label>
+          <label>Status
+            <select id="change-status">
+              <option>Suspend - Debt</option>
+              <option>Active</option>
+              <option>Inactive</option>
+            </select>
+          </label>
+          <button type="submit">Update in Oracle</button>
+        </form>
+        <p id="change-error" class="error" role="alert"></p>
+        <div class="timer" aria-live="polite">
+          <span id="timer" class="timer-value idle">0.0s</span>
+          <span id="timer-caption" class="hint">Waiting for a legacy update.</span>
+        </div>
+        <p id="odl-status" class="odl-status"></p>
+      </article>
+    </section>
+
+    <section id="panel-write" class="panel" data-panel="write" hidden>
+      <article class="sheet">
+        <header>
+          <h2>POST /customer-account/v3/customer/accounts</h2>
+          <p class="hint">The response is the account number. Oracle is updated afterwards, from the outbox.</p>
+        </header>
+        <form id="create-form" class="create-form">
+          <label>Activity
+            <select id="activity" name="activity">
+              <option>Prospect</option>
+              <option>New</option>
+            </select>
+          </label>
+          <label>National ID
+            <input id="idCardNum" name="idCardNum" inputmode="numeric" required>
+          </label>
+          <label>First name
+            <input id="firstName" name="firstName" value="วิดีโอ" required>
+          </label>
+          <label>Last name
+            <input id="lastName" name="lastName" value="สาธิต" required>
+          </label>
+          <label>House no.
+            <input id="houseNo" name="houseNo" value="9/9" required>
+          </label>
+          <label>Zipcode
+            <input id="zipcode" name="zipcode" value="10330" inputmode="numeric" required>
+          </label>
+          <div class="actions">
+            <button type="submit">Create account</button>
+            <button type="button" id="btn-invalid">Invalid ID</button>
+            <button type="button" id="btn-zip">Zip 99999</button>
+            <button type="button" id="btn-new">Activity New</button>
+            <button type="button" id="btn-again">Submit again</button>
+            <button type="button" id="btn-fresh">New national ID</button>
+          </div>
+        </form>
+        <pre id="create-result" class="result"></pre>
+      </article>
+      <article class="sheet">
+        <h2>Timeline</h2>
+        <ol id="timeline" class="timeline">
+          <li id="step-mongo" data-state="wait">Committed to MongoDB</li>
+          <li id="step-oracle" data-state="wait">Written to Oracle</li>
+          <li id="step-cdc" data-state="wait">Captured back by CDC</li>
+        </ol>
+        <h2>Outbox</h2>
+        <div class="scroll">
+          <table id="outbox-table">
+            <thead>
+              <tr><th>Account</th><th>Status</th><th>Attempts</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <h2>Oracle rows</h2>
+        <pre id="oracle-rows" class="result"></pre>
+      </article>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
