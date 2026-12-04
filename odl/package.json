@@ -1,0 +1,12 @@
+{
+  "name": "telco-odl",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/api.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "mongodb": "^6.21.0"
+  }
+}
