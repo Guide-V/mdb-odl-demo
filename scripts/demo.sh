@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Telco ODL demo control script.
-# This change: up | status | sql | logs | reset
-# Later changes add oracle-down, oracle-up, and mongo.
+# up | status | sql | mongo | logs | reset
+# oracle-down and oracle-up are added with the write path.
 
 set -euo pipefail
 
@@ -30,7 +30,20 @@ load_env() {
 load_env .env
 
 CPDB_PASSWORD="${CPDB_PASSWORD:-Cpdb26ai}"
+MONGO_USER="${MONGO_USER:-admin}"
+MONGO_PASSWORD="${MONGO_PASSWORD:-admin}"
 ORACLE_CONTAINER="${ORACLE_CONTAINER:-telco-odl-oracle}"
+CONNECT_URL="${CONNECT_URL:-http://localhost:${CONNECT_PORT:-8083}}"
+MONGO_URI="mongodb://${MONGO_USER}:${MONGO_PASSWORD}@127.0.0.1:27017/?directConnection=true&authSource=admin"
+
+RAW_TABLES=(
+  CP_ACCOUNT
+  CP_ADDRESS
+  CP_ACCNT_ADDR
+  CP_ZIPCODE
+  CP_BILL_PROFILE
+  CP_ASSET_INSTANCE
+)
 
 compose() {
   docker compose "$@"
@@ -40,14 +53,16 @@ usage() {
   cat <<'EOF'
 Usage: ./scripts/demo.sh <command>
 
-  up       Start Oracle AI Database 26ai Free and wait until the seed finishes
-  status   Container state, LogMiner prerequisites, and row counts
+  up       Build and start the stack, then wait for the Oracle seed and the CDC snapshot
+  status   Containers, LogMiner, connector states, Oracle rows, and telco_raw counts
   sql      Open SQL*Plus as CPDB, or run one statement:
            ./scripts/demo.sh sql "SELECT COUNT(*) FROM cp_account;"
-  logs     Oracle container logs (pass -f to follow)
-  reset    Stop the stack and delete the Oracle data volume
+  mongo    Open mongosh, or run one expression:
+           ./scripts/demo.sh mongo "db.getSiblingDB('telco_raw').CP_ACCOUNT.countDocuments()"
+  logs     Logs for every service, or: ./scripts/demo.sh logs connect
+  reset    Stop the stack and delete all data volumes
 
-oracle-down, oracle-up, and mongo are added in a later change.
+oracle-down and oracle-up are added with the write path.
 EOF
 }
 
@@ -77,12 +92,74 @@ EXIT
 EOF
 }
 
-cmd_up() {
-  echo "Starting Oracle AI Database 26ai Free."
-  echo "The first start creates the database, enables LogMiner, and seeds CPDB."
-  echo "That usually takes 10-20 minutes. Later starts reuse the volume."
-  compose up -d oracle
+trim_lines() {
+  sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' || true
+}
 
+oracle_counts() {
+  cpdb_sql "SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 80
+SELECT 'CP_ACCOUNT|' || TRIM(TO_CHAR(COUNT(*), 'FM999999999')) FROM cp_account;
+SELECT 'CP_ADDRESS|' || TRIM(TO_CHAR(COUNT(*), 'FM999999999')) FROM cp_address;
+SELECT 'CP_ACCNT_ADDR|' || TRIM(TO_CHAR(COUNT(*), 'FM999999999')) FROM cp_accnt_addr;
+SELECT 'CP_ZIPCODE|' || TRIM(TO_CHAR(COUNT(*), 'FM999999999')) FROM cp_zipcode;
+SELECT 'CP_BILL_PROFILE|' || TRIM(TO_CHAR(COUNT(*), 'FM999999999')) FROM cp_bill_profile;
+SELECT 'CP_ASSET_INSTANCE|' || TRIM(TO_CHAR(COUNT(*), 'FM999999999')) FROM cp_asset_instance;" | trim_lines
+}
+
+mongo_eval() {
+  compose exec -T atlas mongosh "${MONGO_URI}" --quiet --eval "$1"
+}
+
+mongo_counts() {
+  mongo_eval "const names = ['CP_ACCOUNT','CP_ADDRESS','CP_ACCNT_ADDR','CP_ZIPCODE','CP_BILL_PROFILE','CP_ASSET_INSTANCE'];
+const raw = db.getSiblingDB('telco_raw');
+for (const name of names) print(name + '|' + raw.getCollection(name).countDocuments());" | trim_lines
+}
+
+connector_status_json() {
+  local name="$1"
+  curl -sf "${CONNECT_URL}/connectors/${name}/status" || true
+}
+
+print_connectors() {
+  echo "-- Connectors --"
+  local names
+  names="$(curl -sf "${CONNECT_URL}/connectors" || true)"
+  if [ -z "${names}" ]; then
+    echo "Connect is not reachable at ${CONNECT_URL}"
+    return 1
+  fi
+  python3 - "${CONNECT_URL}" "${names}" <<'PY'
+import json, sys, urllib.request
+base, raw = sys.argv[1], sys.argv[2]
+for name in json.loads(raw):
+    with urllib.request.urlopen(base + "/connectors/" + name + "/status") as resp:
+        status = json.load(resp)
+    tasks = status.get("tasks") or []
+    states = " ".join(task.get("state", "?") for task in tasks) or "none"
+    print("%s: %s tasks=%s" % (status["name"], status["connector"]["state"], states))
+PY
+}
+
+counts_match() {
+  local oracle mongo
+  oracle="$(oracle_counts | sort)"
+  mongo="$(mongo_counts | sort)"
+  if [ -z "${oracle}" ] || [ -z "${mongo}" ]; then
+    return 1
+  fi
+  if [ "${oracle}" = "${mongo}" ]; then
+    echo "${mongo}"
+    return 0
+  fi
+  echo "oracle:"
+  echo "${oracle}"
+  echo "telco_raw:"
+  echo "${mongo}"
+  return 1
+}
+
+wait_oracle() {
   local deadline=$((SECONDS + 3000))
   local last_beat=-1
   while [ "${SECONDS}" -lt "${deadline}" ]; do
@@ -90,61 +167,109 @@ cmd_up() {
     state="$(oracle_state)"
     if [ "${state}" = "exited" ] || [ "${state}" = "dead" ]; then
       echo "Oracle container stopped before init finished."
-      compose logs --tail=120 oracle || true
+      compose logs --tail=80 oracle || true
       return 1
     fi
-    if compose logs oracle 2>/dev/null | grep -q "telco-odl: init complete"; then
-      echo "Init marker found. Checking that SQL*Plus can connect as CPDB..."
+    if compose logs oracle 2>/dev/null | grep -E -q "telco-odl: init complete|telco-odl: init already complete"; then
       local attempt
       for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
         if cpdb_sql "SELECT 'telco-odl: sqlplus ok' AS marker FROM dual;" >/tmp/telco-odl-sql-ok.txt 2>/tmp/telco-odl-sql-err.txt; then
           if grep -q "telco-odl: sqlplus ok" /tmp/telco-odl-sql-ok.txt; then
             echo "Oracle is ready."
-            compose logs oracle 2>/dev/null | grep "telco-odl:" || true
             return 0
           fi
         fi
         sleep 5
       done
-      echo "Init finished but CPDB login did not succeed."
+      echo "Oracle init marker found but CPDB login did not succeed."
       cat /tmp/telco-odl-sql-err.txt /tmp/telco-odl-sql-ok.txt || true
       return 1
     fi
     if [ $((SECONDS - last_beat)) -ge 30 ]; then
       last_beat=${SECONDS}
-      echo "  still waiting ($((SECONDS))s, container=${state:-starting})"
+      echo "  still waiting for Oracle (${SECONDS}s, container=${state:-starting})"
       compose logs --tail=2 oracle 2>/dev/null | sed 's/^/  | /' || true
     fi
     sleep 10
   done
-  echo "Timed out waiting for the telco-odl init marker."
+  echo "Timed out waiting for Oracle."
   compose logs --tail=80 oracle || true
   return 1
+}
+
+wait_snapshot() {
+  local deadline=$((SECONDS + 1200))
+  local last_beat=-1
+  echo "Waiting for the CDC snapshot to land in telco_raw."
+  while [ "${SECONDS}" -lt "${deadline}" ]; do
+    local names_json name status_json
+    names_json="$(curl -sf "${CONNECT_URL}/connectors" || true)"
+    if [ -n "${names_json}" ]; then
+      while IFS= read -r name; do
+        [ -n "${name}" ] || continue
+        status_json="$(connector_status_json "${name}")"
+        if echo "${status_json}" | grep -q '"state"[[:space:]]*:[[:space:]]*"FAILED"'; then
+          echo "${name} FAILED"
+          echo "${status_json}" | head -c 2000
+          echo
+          compose logs --tail=40 connect || true
+          return 1
+        fi
+      done < <(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)))' <<<"${names_json}")
+    fi
+    local matched=""
+    if matched="$(counts_match 2>/dev/null)"; then
+      echo "telco_raw matches Oracle:"
+      echo "${matched}"
+      print_connectors || true
+      return 0
+    fi
+    if [ $((SECONDS - last_beat)) -ge 20 ]; then
+      last_beat=${SECONDS}
+      echo "  snapshot still running (${SECONDS}s)"
+      print_connectors || true
+      counts_match || true
+    fi
+    sleep 8
+  done
+  echo "Timed out waiting for the CDC snapshot."
+  print_connectors || true
+  compose logs --tail=100 odl-init connect || true
+  return 1
+}
+
+cmd_up() {
+  echo "Starting the telco ODL stack (Oracle, Kafka, Connect, Atlas Local)."
+  compose up -d --build
+  wait_oracle || return 1
+  wait_snapshot || return 1
+  echo "Stack is ready. Kafka UI is on http://localhost:${KAFKA_UI_PORT:-8080}"
 }
 
 cmd_status() {
   compose ps
   local state
   state="$(oracle_state)"
-  echo "container=${state:-absent}"
+  echo "oracle=${state:-absent}"
   if [ "${state}" != "running" ]; then
     echo "Oracle is not running."
     return 1
   fi
   echo
   echo "-- LogMiner --"
-  sys_sql "SELECT name, log_mode, supplemental_log_data_min, supplemental_log_data_all FROM v\$database;
-SELECT username, common FROM cdb_users WHERE username IN ('C##DBZUSER','CPDB');"
+  sys_sql "SELECT name, log_mode, supplemental_log_data_min FROM v\$database;"
   echo
-  echo "-- CPDB rows --"
-  cpdb_sql "SELECT table_name, num_rows FROM (
-  SELECT 'CP_ACCOUNT' AS table_name, COUNT(*) AS num_rows FROM cp_account
-  UNION ALL SELECT 'CP_ADDRESS', COUNT(*) FROM cp_address
-  UNION ALL SELECT 'CP_ACCNT_ADDR', COUNT(*) FROM cp_accnt_addr
-  UNION ALL SELECT 'CP_ZIPCODE', COUNT(*) FROM cp_zipcode
-  UNION ALL SELECT 'CP_BILL_PROFILE', COUNT(*) FROM cp_bill_profile
-  UNION ALL SELECT 'CP_ASSET_INSTANCE', COUNT(*) FROM cp_asset_instance
-) ORDER BY table_name;"
+  echo "-- Oracle CPDB --"
+  oracle_counts
+  echo
+  print_connectors || true
+  echo
+  echo "-- telco_raw --"
+  if mongo_counts; then
+    true
+  else
+    echo "Atlas Local is not ready for counts."
+  fi
 }
 
 cmd_sql() {
@@ -158,12 +283,24 @@ cmd_sql() {
   cpdb_sql "$1"
 }
 
+cmd_mongo() {
+  if [ "$#" -eq 0 ]; then
+    compose exec atlas mongosh "${MONGO_URI}"
+    return
+  fi
+  mongo_eval "$1"
+}
+
 cmd_logs() {
-  compose logs --tail=200 "$@" oracle
+  if [ "$#" -eq 0 ]; then
+    compose logs --tail=200
+  else
+    compose logs --tail=200 "$@"
+  fi
 }
 
 cmd_reset() {
-  echo "Stopping the stack and deleting the Oracle data volume."
+  echo "Stopping the stack and deleting Oracle, Kafka, and Atlas volumes."
   compose down -v --remove-orphans
 }
 
@@ -178,6 +315,7 @@ main() {
     up) cmd_up "$@" ;;
     status) cmd_status "$@" ;;
     sql) cmd_sql "$@" ;;
+    mongo) cmd_mongo "$@" ;;
     logs) cmd_logs "$@" ;;
     reset) cmd_reset "$@" ;;
     -h|--help|help) usage ;;

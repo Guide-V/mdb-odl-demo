@@ -1,6 +1,5 @@
 # Telco ODL laptop demo.
-# This change starts Oracle AI Database 26ai Free only.
-# Kafka, Kafka Connect, Atlas Local, and the ODL service are added later.
+# Oracle AI Database 26ai Free, Kafka (KRaft), Kafka Connect, Atlas Local.
 
 name: telco-odl
 
@@ -47,6 +46,123 @@ services:
       retries: 40
       start_period: 900s
 
+  kafka:
+    image: ${KAFKA_IMAGE:-quay.io/debezium/kafka:3.7.1.Final}
+    hostname: kafka
+    ports:
+      - "${KAFKA_PORT:-9092}:9092"
+    environment:
+      CLUSTER_ID: 5Yr1SIgYQz-b-dgRabWx4g
+      NODE_ID: "1"
+      NODE_ROLE: combined
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+    volumes:
+      - kafka-data:/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/9092'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  connect:
+    build:
+      context: ./connect
+      args:
+        OJDBC_VERSION: ${OJDBC_VERSION:-23.26.1.0.0}
+        MONGO_KAFKA_VERSION: ${MONGO_KAFKA_VERSION:-3.1.3}
+    image: telco-odl-connect:3.7.1
+    restart: on-failure
+    depends_on:
+      kafka:
+        condition: service_healthy
+      oracle:
+        condition: service_healthy
+    ports:
+      - "${CONNECT_PORT:-8083}:8083"
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: telco-connect
+      CONFIG_STORAGE_TOPIC: telco_connect_configs
+      OFFSET_STORAGE_TOPIC: telco_connect_offsets
+      STATUS_STORAGE_TOPIC: telco_connect_status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: "1"
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "true"
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "true"
+      HEAP_OPTS: -Xms256M -Xmx1G
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8083/connector-plugins >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 40
+      start_period: 40s
+
+  kafka-ui:
+    image: ${KAFKA_UI_IMAGE:-kafbat/kafka-ui:latest}
+    ports:
+      - "${KAFKA_UI_PORT:-8080}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: telco
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      DYNAMIC_CONFIG_ENABLED: "true"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  atlas:
+    image: ${ATLAS_IMAGE:-mongodb/mongodb-atlas-local:8.0}
+    hostname: atlas
+    ports:
+      - "${MONGO_PORT:-27017}:27017"
+    environment:
+      MONGODB_INITDB_ROOT_USERNAME: ${MONGO_USER:-admin}
+      MONGODB_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-admin}
+    volumes:
+      - atlas-db:/data/db
+      - atlas-config:/data/configdb
+      - atlas-mongot:/data/mongot
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'mongosh "mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@127.0.0.1:27017/?directConnection=true&authSource=admin" --quiet --eval "db.runCommand({ ping: 1 }).ok" | grep -q 1'
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 40s
+
+  odl-init:
+    build:
+      context: ./odl
+    image: telco-odl-init:local
+    depends_on:
+      connect:
+        condition: service_healthy
+      atlas:
+        condition: service_healthy
+    environment:
+      CONNECT_URL: http://connect:8083
+      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@atlas:27017/?directConnection=true&authSource=admin
+      DBZ_PASSWORD: ${DBZ_PASSWORD:-Dbz26ai1}
+      CONNECTORS_DIR: /opt/odl/connectors
+    volumes:
+      - ./connectors:/opt/odl/connectors:ro
+      - ./odl/src:/opt/odl/src:ro
+    restart: "no"
+
 volumes:
   oracle-data:
     name: telco-odl-oracle-data
+  kafka-data:
+  atlas-db:
+  atlas-config:
+  atlas-mongot:

@@ -1,0 +1,122 @@
+[
+  {
+    "name": "telco-raw-cp-account",
+    "config": {
+      "connector.class": "com.mongodb.kafka.connect.MongoSinkConnector",
+      "tasks.max": "1",
+      "topics": "telco.CPDB.CP_ACCOUNT",
+      "connection.uri": "${MONGODB_URI}",
+      "database": "telco_raw",
+      "collection": "CP_ACCOUNT",
+      "change.data.capture.handler": "com.mongodb.kafka.connect.sink.cdc.debezium.rdbms.RdbmsHandler",
+      "consumer.override.auto.offset.reset": "earliest",
+      "errors.tolerance": "none",
+      "errors.log.enable": "true",
+      "errors.log.include.messages": "true",
+      "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+      "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+      "key.converter.schemas.enable": "true",
+      "value.converter.schemas.enable": "true"
+    }
+  },
+  {
+    "name": "telco-raw-cp-address",
+    "config": {
+      "connector.class": "com.mongodb.kafka.connect.MongoSinkConnector",
+      "tasks.max": "1",
+      "topics": "telco.CPDB.CP_ADDRESS",
+      "connection.uri": "${MONGODB_URI}",
+      "database": "telco_raw",
+      "collection": "CP_ADDRESS",
+      "change.data.capture.handler": "com.mongodb.kafka.connect.sink.cdc.debezium.rdbms.RdbmsHandler",
+      "consumer.override.auto.offset.reset": "earliest",
+      "errors.tolerance": "none",
+      "errors.log.enable": "true",
+      "errors.log.include.messages": "true",
+      "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+      "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+      "key.converter.schemas.enable": "true",
+      "value.converter.schemas.enable": "true"
+    }
+  },
+  {
+    "name": "telco-raw-cp-accnt-addr",
+    "config": {
+      "connector.class": "com.mongodb.kafka.connect.MongoSinkConnector",
+      "tasks.max": "1",
+      "topics": "telco.CPDB.CP_ACCNT_ADDR",
+      "connection.uri": "${MONGODB_URI}",
+      "database": "telco_raw",
+      "collection": "CP_ACCNT_ADDR",
+      "change.data.capture.handler": "com.mongodb.kafka.connect.sink.cdc.debezium.rdbms.RdbmsHandler",
+      "consumer.override.auto.offset.reset": "earliest",
+      "errors.tolerance": "none",
+      "errors.log.enable": "true",
+      "errors.log.include.messages": "true",
+      "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+      "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+      "key.converter.schemas.enable": "true",
+      "value.converter.schemas.enable": "true"
+    }
+  },
+  {
+    "name": "telco-raw-cp-zipcode",
+    "config": {
+      "connector.class": "com.mongodb.kafka.connect.MongoSinkConnector",
+      "tasks.max": "1",
+      "topics": "telco.CPDB.CP_ZIPCODE",
+      "connection.uri": "${MONGODB_URI}",
+      "database": "telco_raw",
+      "collection": "CP_ZIPCODE",
+      "change.data.capture.handler": "com.mongodb.kafka.connect.sink.cdc.debezium.rdbms.RdbmsHandler",
+      "consumer.override.auto.offset.reset": "earliest",
+      "errors.tolerance": "none",
+      "errors.log.enable": "true",
+      "errors.log.include.messages": "true",
+      "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+      "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+      "key.converter.schemas.enable": "true",
+      "value.converter.schemas.enable": "true"
+    }
+  },
+  {
+    "name": "telco-raw-cp-bill-profile",
+    "config": {
+      "connector.class": "com.mongodb.kafka.connect.MongoSinkConnector",
+      "tasks.max": "1",
+      "topics": "telco.CPDB.CP_BILL_PROFILE",
+      "connection.uri": "${MONGODB_URI}",
+      "database": "telco_raw",
+      "collection": "CP_BILL_PROFILE",
+      "change.data.capture.handler": "com.mongodb.kafka.connect.sink.cdc.debezium.rdbms.RdbmsHandler",
+      "consumer.override.auto.offset.reset": "earliest",
+      "errors.tolerance": "none",
+      "errors.log.enable": "true",
+      "errors.log.include.messages": "true",
+      "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+      "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+      "key.converter.schemas.enable": "true",
+      "value.converter.schemas.enable": "true"
+    }
+  },
+  {
+    "name": "telco-raw-cp-asset-instance",
+    "config": {
+      "connector.class": "com.mongodb.kafka.connect.MongoSinkConnector",
+      "tasks.max": "1",
+      "topics": "telco.CPDB.CP_ASSET_INSTANCE",
+      "connection.uri": "${MONGODB_URI}",
+      "database": "telco_raw",
+      "collection": "CP_ASSET_INSTANCE",
+      "change.data.capture.handler": "com.mongodb.kafka.connect.sink.cdc.debezium.rdbms.RdbmsHandler",
+      "consumer.override.auto.offset.reset": "earliest",
+      "errors.tolerance": "none",
+      "errors.log.enable": "true",
+      "errors.log.include.messages": "true",
+      "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+      "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+      "key.converter.schemas.enable": "true",
+      "value.converter.schemas.enable": "true"
+    }
+  }
+]
