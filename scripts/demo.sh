@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Telco ODL demo control script.
-# up | status | sql | mongo | logs | reset
-# oracle-down and oracle-up are added with the write path.
+# up | status | sql | mongo | logs | reset | oracle-down | oracle-up
 
 set -euo pipefail
 
@@ -62,7 +61,8 @@ Usage: ./scripts/demo.sh <command>
   logs     Logs for every service, or: ./scripts/demo.sh logs connect
   reset    Stop the stack and delete all data volumes
 
-oracle-down and oracle-up are added with the write path.
+  oracle-down  Stop Oracle. MongoDB writes keep succeeding.
+  oracle-up    Start Oracle again and wait until CPDB accepts SQL.
 EOF
 }
 
@@ -302,6 +302,28 @@ cmd_logs() {
   fi
 }
 
+cmd_oracle_down() {
+  echo "Stopping Oracle. Create Account still commits to MongoDB."
+  compose stop oracle
+}
+
+cmd_oracle_up() {
+  echo "Starting Oracle."
+  compose start oracle
+  local deadline=$((SECONDS + 180))
+  while [ "${SECONDS}" -lt "${deadline}" ]; do
+    if cpdb_sql "SELECT 'telco-odl: oracle up' AS marker FROM dual;" >/tmp/telco-odl-oracle-up.txt 2>/dev/null; then
+      if grep -q "telco-odl: oracle up" /tmp/telco-odl-oracle-up.txt; then
+        echo "Oracle is accepting connections."
+        return 0
+      fi
+    fi
+    sleep 5
+  done
+  echo "Oracle did not become ready."
+  return 1
+}
+
 cmd_reset() {
   echo "Stopping the stack and deleting Oracle, Kafka, and Atlas volumes."
   compose down -v --remove-orphans
@@ -320,6 +342,8 @@ main() {
     sql) cmd_sql "$@" ;;
     mongo) cmd_mongo "$@" ;;
     logs) cmd_logs "$@" ;;
+    oracle-down) cmd_oracle_down "$@" ;;
+    oracle-up) cmd_oracle_up "$@" ;;
     reset) cmd_reset "$@" ;;
     -h|--help|help) usage ;;
     *)

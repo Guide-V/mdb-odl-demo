@@ -172,6 +172,39 @@ services:
       - ./odl/src:/opt/odl/src:ro
     restart: unless-stopped
 
+  api:
+    image: telco-odl-init:local
+    command: ["node", "src/api.js"]
+    ports:
+      - "${ODL_PORT:-3000}:3000"
+    environment:
+      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@atlas:27017/?directConnection=true&authSource=admin
+      ORACLE_CONNECT_STRING: oracle:1521/FREEPDB1
+      CPDB_PASSWORD: ${CPDB_PASSWORD:-Cpdb26ai}
+      PORT: "3000"
+      PUBLIC_DIR: /opt/odl/public
+    volumes:
+      - ./odl/src:/opt/odl/src:ro
+      - ./odl/public:/opt/odl/public:ro
+    depends_on:
+      atlas:
+        condition: service_healthy
+    restart: unless-stopped
+
+  syncback:
+    image: telco-odl-init:local
+    command: ["node", "src/syncback.js"]
+    environment:
+      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@atlas:27017/?directConnection=true&authSource=admin
+      ORACLE_CONNECT_STRING: oracle:1521/FREEPDB1
+      CPDB_PASSWORD: ${CPDB_PASSWORD:-Cpdb26ai}
+    volumes:
+      - ./odl/src:/opt/odl/src:ro
+    depends_on:
+      atlas:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   oracle-data:
     name: telco-odl-oracle-data
