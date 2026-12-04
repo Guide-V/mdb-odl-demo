@@ -270,6 +270,9 @@ cmd_status() {
   else
     echo "Atlas Local is not ready for counts."
   fi
+  echo
+  echo "-- customer360 --"
+  mongo_eval 'const n = db.getSiblingDB("telco_odl").customer360.countDocuments(); print("customer360|" + n);' || echo "customer360 not ready"
 }
 
 cmd_sql() {
