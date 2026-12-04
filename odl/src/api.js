@@ -1,1 +1,323 @@
-// Placeholder. The ODL API and demo UI are added in a later change.
+// ODL HTTP API: Customer 360 reads, the legacy join, Oracle asset updates,
+// and POST /customer-account/v3/customer/accounts.
+
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname, join, normalize } from "node:path";
+import { MongoClient } from "mongodb";
+import oracledb from "oracledb";
+import { buildCustomer360 } from "./model.js";
+import {
+  ACCOUNT_SEQ_START, composeCreateRows, formatAccountNo, validateCreateAccount, RequestError,
+} from "./validate.js";
+import { legacyJoinSql, updateAssetSql } from "./legacysql.js";
+import { ODL_DB, RAW_DB } from "./tables.js";
+
+const uri = process.env.MONGODB_URI
+  || "mongodb://admin:admin@127.0.0.1:27017/?directConnection=true&authSource=admin";
+const port = Number(process.env.PORT || 3000);
+const publicDir = process.env.PUBLIC_DIR || new URL("../public/", import.meta.url).pathname;
+
+const client = new MongoClient(uri);
+await client.connect();
+const raw = client.db(RAW_DB);
+const odl = client.db(ODL_DB);
+const customer360 = odl.collection("customer360");
+const outbox = odl.collection("outbox");
+const counters = odl.collection("counters");
+
+function log(message) {
+  console.log(`telco-odl: ${message}`);
+}
+
+async function readJson(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  if (chunks.length === 0) return {};
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+function send(res, status, body) {
+  const payload = Buffer.from(JSON.stringify(body));
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": payload.length,
+  });
+  res.end(payload);
+}
+
+async function withOracle(fn) {
+  const connection = await oracledb.getConnection({
+    user: "CPDB",
+    password: process.env.CPDB_PASSWORD || "Cpdb26ai",
+    connectString: process.env.ORACLE_CONNECT_STRING || "oracle:1521/FREEPDB1",
+  });
+  try {
+    return await fn(connection);
+  } finally {
+    await connection.close();
+  }
+}
+
+async function nextAccountSeq(session) {
+  const doc = await counters.findOneAndUpdate(
+    { _id: "accountNum" },
+    { $inc: { seq: 1 } },
+    { returnDocument: "after", session },
+  );
+  const seq = doc?.seq ?? doc?.value?.seq;
+  if (!seq || seq < ACCOUNT_SEQ_START) {
+    throw new Error(`account sequence ${seq} is below ${ACCOUNT_SEQ_START}`);
+  }
+  return seq;
+}
+
+async function findZip(zipcode) {
+  const doc = await raw.collection("CP_ZIPCODE").findOne({ "_id.ZIPCODE": zipcode });
+  if (!doc) return null;
+  return {
+    ZIPCODE: doc._id.ZIPCODE,
+    SUBDISTRICT_TH: doc.SUBDISTRICT_TH,
+    DISTRICT_TH: doc.DISTRICT_TH,
+    PROVINCE_TH: doc.PROVINCE_TH,
+    SUBDISTRICT_EN: doc.SUBDISTRICT_EN,
+    DISTRICT_EN: doc.DISTRICT_EN,
+    PROVINCE_EN: doc.PROVINCE_EN,
+  };
+}
+
+function summary(doc) {
+  return {
+    accountId: doc.accountId,
+    accountNo: doc.accountNo,
+    name: doc.name,
+    nationalId: doc.nationalId,
+    mobiles: doc.mobiles || [],
+  };
+}
+
+async function searchCustomers(q) {
+  try {
+    const docs = await customer360.aggregate([
+      { $search: { index: "customer360_name_th", text: { query: q, path: "name" } } },
+      { $limit: 8 },
+    ]).toArray();
+    if (docs.length > 0) return { source: "search", customers: docs.map(summary) };
+  } catch (error) {
+    log(`search fallback: ${error.message}`);
+  }
+  const safe = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const docs = await customer360.find({ name: new RegExp(safe) }).limit(8).toArray();
+  return { source: "regex-fallback", customers: docs.map(summary) };
+}
+
+async function createAccount(body) {
+  const zip = await validateCreateAccount(body, {
+    findZip,
+    findNationalId: (nationalId) => customer360.findOne({ nationalId }, { projection: { _id: 1 } }),
+  });
+  const session = client.startSession();
+  let created;
+  try {
+    await session.withTransaction(async () => {
+      const again = await customer360.findOne({ nationalId: body.idCardNum }, { session, projection: { _id: 1 } });
+      if (again) {
+        const error = new RequestError(422, "EB0698", "Failed Qualification");
+        throw error;
+      }
+      const seq = await nextAccountSeq(session);
+      const accountNo = formatAccountNo(seq);
+      const accountId = `OD${seq}`;
+      const ids = {
+        accountNo,
+        accountId,
+        addressId: `OA${seq}`,
+        linkId: `OL${seq}`,
+        createdAt: new Date(),
+      };
+      const parts = composeCreateRows(body, zip, ids);
+      const [doc] = buildCustomer360(parts);
+      await customer360.insertOne(doc, { session });
+      await outbox.insertOne({
+        status: "PENDING",
+        attempts: 0,
+        nextAttemptAt: new Date(),
+        leaseUntil: null,
+        accountId,
+        accountNo,
+        payload: {
+          rows: {
+            CP_ADDRESS: parts.addresses,
+            CP_ACCOUNT: parts.accounts,
+            CP_ACCNT_ADDR: parts.links,
+          },
+        },
+        createdAt: new Date(),
+      }, { session });
+      created = { accountNo, accountId };
+    });
+  } finally {
+    await session.endSession();
+  }
+  return created;
+}
+
+async function legacyRows(accountId) {
+  return withOracle(async (connection) => {
+    const result = await connection.execute(
+      legacyJoinSql,
+      { row_id: accountId },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT },
+    );
+    return result.rows || [];
+  });
+}
+
+async function updateAsset(body) {
+  const status = body.status || "Suspend - Debt";
+  const rowId = body.rowId;
+  if (!rowId) throw new RequestError(400, "EX5007", "rowId is required");
+  if (!["Active", "Suspend - Debt", "Inactive"].includes(status)) {
+    throw new RequestError(400, "EX5007", "Status is not supported");
+  }
+  return withOracle(async (connection) => {
+    const result = await connection.execute(updateAssetSql, { status_cd: status, row_id: rowId }, { autoCommit: true });
+    return { updated: result.rowsAffected || 0, rowId, status };
+  });
+}
+
+async function timeline(accountId) {
+  const doc = await customer360.findOne({ _id: accountId });
+  const event = await outbox.findOne({ accountId }, { sort: { createdAt: -1 } });
+  const rawAccount = await raw.collection("CP_ACCOUNT").findOne({ "_id.ROW_ID": accountId });
+  let oracleRows = null;
+  if (event?.status === "DONE") {
+    try {
+      oracleRows = await withOracle(async (connection) => {
+        const account = await connection.execute(
+          "SELECT row_id, account_num, name, national_id, status_cd FROM cp_account WHERE row_id = :row_id",
+          { row_id: accountId },
+          { outFormat: oracledb.OUT_FORMAT_OBJECT },
+        );
+        const address = await connection.execute(
+          `SELECT a.row_id, a.addr_line1, a.zipcode
+             FROM cp_accnt_addr l JOIN cp_address a ON a.row_id = l.address_id
+            WHERE l.account_id = :row_id`,
+          { row_id: accountId },
+          { outFormat: oracledb.OUT_FORMAT_OBJECT },
+        );
+        return { account: account.rows || [], address: address.rows || [] };
+      });
+    } catch (error) {
+      oracleRows = { error: error.message };
+    }
+  }
+  return {
+    mongoCommitted: Boolean(doc),
+    oracleWritten: event?.status === "DONE",
+    cdcCaptured: Boolean(rawAccount),
+    outboxStatus: event?.status || null,
+    account: doc,
+    oracleRows,
+  };
+}
+
+const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
+
+async function serveStatic(res, urlPath) {
+  const requested = urlPath === "/" ? "/index.html" : urlPath;
+  const filePath = normalize(join(publicDir, requested));
+  if (!filePath.startsWith(normalize(publicDir))) {
+    send(res, 404, { message: "Not found" });
+    return;
+  }
+  try {
+    const body = await readFile(filePath);
+    res.writeHead(200, { "content-type": types[extname(filePath)] || "application/octet-stream" });
+    res.end(body);
+  } catch {
+    send(res, 404, { message: "Not found" });
+  }
+}
+
+await odl.createCollection("outbox").catch(() => {});
+await odl.createCollection("counters").catch(() => {});
+await counters.updateOne(
+  { _id: "accountNum" },
+  { $setOnInsert: { seq: ACCOUNT_SEQ_START - 1 } },
+  { upsert: true },
+);
+
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, "http://localhost");
+    if (req.method === "POST" && url.pathname === "/customer-account/v3/customer/accounts") {
+      const created = await createAccount(await readJson(req));
+      send(res, 200, created);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/samples") {
+      const ids = ["CA00000001", "CA00000005", "CA00000010", "CA00000020"];
+      const docs = await customer360.find({ _id: { $in: ids } }).toArray();
+      send(res, 200, docs.map(summary));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/search") {
+      send(res, 200, await searchCustomers(url.searchParams.get("q") || ""));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/customer360") {
+      const id = url.searchParams.get("id");
+      const doc = id
+        ? await customer360.findOne({ _id: id })
+        : await customer360.findOne({
+          $or: [
+            { accountNo: url.searchParams.get("accountNo") },
+            { nationalId: url.searchParams.get("nationalId") },
+            { mobiles: url.searchParams.get("mobile") },
+          ].filter((clause) => Object.values(clause)[0]),
+        });
+      if (!doc) {
+        send(res, 404, { message: "Customer was not found" });
+        return;
+      }
+      let legacy = [];
+      try { legacy = await legacyRows(doc._id); } catch (error) { legacy = [{ error: error.message }]; }
+      send(res, 200, { customer: doc, legacy });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/timeline") {
+      send(res, 200, await timeline(url.searchParams.get("accountId")));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/oracle/asset-status") {
+      send(res, 200, await updateAsset(await readJson(req)));
+      return;
+    }
+    if (req.method === "GET") {
+      await serveStatic(res, url.pathname);
+      return;
+    }
+    send(res, 404, { message: "Not found" });
+  } catch (error) {
+    if (error instanceof RequestError || error?.body?.errorDetails) {
+      send(res, error.status || 422, error.body);
+      return;
+    }
+    if (error?.code === 11000) {
+      send(res, 422, {
+        message: "Failed Qualification",
+        errorDetails: [{ id: "EB0698", statement: "Failed Qualification" }],
+      });
+      return;
+    }
+    if (error instanceof SyntaxError) {
+      send(res, 400, { message: "Request body is not JSON", errorDetails: [{ id: "EX5007", statement: "Request body is not JSON" }] });
+      return;
+    }
+    log(error.stack || error.message);
+    send(res, 500, { message: "The ODL could not complete the request" });
+  }
+});
+
+server.listen(port, "0.0.0.0", () => log(`API listening on ${port}`));
