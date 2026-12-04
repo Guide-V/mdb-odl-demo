@@ -1,0 +1,52 @@
+# Telco ODL laptop demo.
+# This change starts Oracle AI Database 26ai Free only.
+# Kafka, Kafka Connect, Atlas Local, and the ODL service are added later.
+
+name: telco-odl
+
+services:
+  # The data volume is root-owned until this one-shot chown. The database
+  # container runs as oracle (uid 54321) and must be able to create files there.
+  oracle-data-perm:
+    image: ${ORACLE_IMAGE:-container-registry.oracle.com/database/free:latest}
+    user: "0:0"
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+    entrypoint: ["bash", "-lc"]
+    command: ["chown oracle:oinstall /opt/oracle/oradata && chmod 775 /opt/oracle/oradata"]
+    restart: "no"
+
+  oracle:
+    image: ${ORACLE_IMAGE:-container-registry.oracle.com/database/free:latest}
+    container_name: telco-odl-oracle
+    depends_on:
+      oracle-data-perm:
+        condition: service_completed_successfully
+    ports:
+      - "${ORACLE_PORT:-1521}:1521"
+    mem_limit: 6g
+    environment:
+      ORACLE_PWD: ${ORACLE_PWD:-Oracle26ai}
+      ORACLE_CHARACTERSET: AL32UTF8
+      ENABLE_ARCHIVELOG: "true"
+      CPDB_PASSWORD: ${CPDB_PASSWORD:-Cpdb26ai}
+      DBZ_PASSWORD: ${DBZ_PASSWORD:-Dbz26ai1}
+      SEED_ACCOUNTS: ${SEED_ACCOUNTS:-20000}
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+      # setup: from-scratch database creation. startup: the published image is
+      # prebuilt, so the first boot extracts that database and runs startup.
+      # The scripts no-op once /opt/oracle/oradata/.telco-odl-init exists.
+      - ./oracle/init:/opt/oracle/scripts/setup:ro
+      - ./oracle/init:/opt/oracle/scripts/startup:ro
+    shm_size: "2gb"
+    healthcheck:
+      test: ["CMD", "/opt/oracle/checkDBStatus.sh"]
+      interval: 30s
+      timeout: 20s
+      retries: 40
+      start_period: 900s
+
+volumes:
+  oracle-data:
+    name: telco-odl-oracle-data
