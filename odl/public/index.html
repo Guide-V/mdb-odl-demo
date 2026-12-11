@@ -13,33 +13,46 @@
       <span class="mark">ODL</span>
       <div>
         <h1>Operational Data Layer</h1>
-        <p>CustomerProfileDB stays the system of record. New channels write to MongoDB first.</p>
+        <p>Oracle stays the system of record. New channels read and write a customer as one document.</p>
       </div>
     </div>
-    <nav class="tabs" aria-label="Demo sections">
-      <button type="button" id="tab-read" data-tab="read" aria-controls="panel-read">1 · Customer 360</button>
-      <button type="button" id="tab-change" data-tab="change" aria-controls="panel-change">2 · Legacy change</button>
-      <button type="button" id="tab-write" data-tab="write" aria-controls="panel-write">3 · Create account</button>
-    </nav>
+    <div class="top-actions">
+      <button type="button" id="hood-toggle" class="ghost" aria-pressed="false">Under the hood</button>
+      <nav class="tabs" aria-label="Demo sections">
+        <button type="button" id="tab-read" data-tab="read" aria-controls="panel-read">What the agent sees</button>
+        <button type="button" id="tab-change" data-tab="change" aria-controls="panel-change">Changes everywhere in seconds</button>
+        <button type="button" id="tab-write" data-tab="write" aria-controls="panel-write">Open a new line in one step</button>
+        <button type="button" id="tab-peak" data-tab="peak" aria-controls="panel-peak">Peak night</button>
+        <button type="button" id="tab-fail" data-tab="fail" aria-controls="panel-fail">When things fail</button>
+      </nav>
+    </div>
   </header>
 
   <main>
     <section id="panel-read" class="panel" data-panel="read">
+      <div class="why">
+        <p><strong>Why an ODL</strong> The agent asks for one customer. The estate should not make them wait on six tables.</p>
+        <p><strong>Why MongoDB</strong> The screen already thinks in a document. One indexed read is that shape.</p>
+      </div>
+      <aside class="hood">
+        <h2>Under the hood</h2>
+        <p>CustomerProfileDB on Oracle AI Database 26ai is still the system of record. Debezium LogMiner streams the six CPDB tables through Kafka into <code>telco_raw</code>. A projector rebuilds <code>telco_odl.customer360</code>. The grey cells are the same values repeated by an 8-join. RAC and Data Guard can scale and protect Oracle. They take licences, specialist time, and a change window. The ODL is how a new channel moves first.</p>
+      </aside>
       <aside class="picker">
-        <label for="search">Search a Thai name</label>
+        <label for="search">Find a customer</label>
         <form id="search-form">
-          <input id="search" name="q" value="สมชาย" autocomplete="off">
+          <input id="search" name="q" value="สุภา" autocomplete="off">
           <button type="submit">Search</button>
         </form>
         <p id="search-source" class="hint"></p>
         <div id="search-results" class="stack"></div>
-        <h2>Samples</h2>
+        <h2>On the desk tonight</h2>
         <div id="samples" class="stack"></div>
       </aside>
       <div class="split">
         <article class="sheet">
           <header>
-            <h2>Oracle · 8 joins, 6 tables</h2>
+            <h2>Oracle · the join the screen runs</h2>
             <p id="legacy-meta" class="hint">Flattened rows the legacy app has to reassemble.</p>
           </header>
           <div class="scroll">
@@ -62,8 +75,8 @@
         </article>
         <article class="sheet">
           <header>
-            <h2>MongoDB · one document</h2>
-            <p id="doc-meta" class="hint">A single indexed read, ready to render.</p>
+            <h2>What the agent sees</h2>
+            <p id="doc-meta" class="hint">One document, ready to render.</p>
           </header>
           <div id="doc-card" class="card"></div>
         </article>
@@ -71,10 +84,18 @@
     </section>
 
     <section id="panel-change" class="panel" data-panel="change" hidden>
+      <div class="why">
+        <p><strong>Why an ODL</strong> A legacy screen keeps writing to Oracle. Every other channel still sees the change in seconds.</p>
+        <p><strong>Why MongoDB</strong> Each row event becomes the same document. There is no nightly file to wait for.</p>
+      </div>
+      <aside class="hood">
+        <h2>Under the hood</h2>
+        <p>This button updates <code>CP_ASSET_INSTANCE</code> in Oracle only. LogMiner polls redo, Debezium publishes <code>telco.CPDB.CP_ASSET_INSTANCE</code>, the MongoDB sink writes <code>telco_raw</code>, and the projector patches Customer 360. The counter is that whole path. It is not a call from the legacy screen into MongoDB.</p>
+      </aside>
       <article class="sheet change">
         <header>
-          <h2>Update in Oracle</h2>
-          <p class="hint" id="change-who">Pick a customer on tab 1. This writes straight to CustomerProfileDB. The ODL is not called.</p>
+          <h2>A change on the legacy screen</h2>
+          <p class="hint" id="change-who">Pick a customer first. This writes straight to CustomerProfileDB. The ODL is not called.</p>
         </header>
         <form id="change-form" class="change-form">
           <label>Mobile
@@ -102,9 +123,17 @@
     </section>
 
     <section id="panel-write" class="panel" data-panel="write" hidden>
+      <div class="why">
+        <p><strong>Why an ODL</strong> The new channel commits once and gets an account number. Oracle catches up from the outbox.</p>
+        <p><strong>Why MongoDB</strong> The document and the outbox commit together, so a crash cannot lose the order.</p>
+      </div>
+      <aside class="hood">
+        <h2>Under the hood</h2>
+        <p>Route <code>POST /customer-account/v3/customer/accounts</code>. Phase-1 and phase-2 checks match the legacy contract (a subset). The account number is <code>4 + YY + 11 digits</code>, from a counter that cannot collide with the Oracle sequence. One MongoDB transaction inserts <code>customer360</code> and <code>outbox</code>. Sync-back then <code>MERGE</code>s address, account, and the address link in one Oracle transaction, and CDC closes the loop.</p>
+      </aside>
       <article class="sheet">
         <header>
-          <h2>POST /customer-account/v3/customer/accounts</h2>
+          <h2>Open a line for a new customer</h2>
           <p class="hint">The response is the account number. Oracle is updated afterwards, from the outbox.</p>
         </header>
         <form id="create-form" class="create-form">
@@ -141,7 +170,7 @@
         <pre id="create-result" class="result"></pre>
       </article>
       <article class="sheet">
-        <h2>Timeline</h2>
+        <h2>What happens next</h2>
         <ol id="timeline" class="timeline">
           <li id="step-mongo" data-state="wait">Committed to MongoDB</li>
           <li id="step-oracle" data-state="wait">Written to Oracle</li>
@@ -158,6 +187,36 @@
         </div>
         <h2>Oracle rows</h2>
         <pre id="oracle-rows" class="result"></pre>
+      </article>
+    </section>
+
+    <section id="panel-peak" class="panel" data-panel="peak" hidden>
+      <div class="why">
+        <p><strong>Why an ODL</strong> Promo-night reads move off the system of record, so the legacy estate keeps its headroom.</p>
+        <p><strong>Why MongoDB</strong> The same lookup is one document. The spike can land here instead of on the 8-join.</p>
+      </div>
+      <aside class="hood">
+        <h2>Under the hood</h2>
+        <p>Oracle RAC can add capacity, and Data Guard can protect it. Both are real, and both are a project. This screen is the cheaper first move: the same customer lookup, aimed at the ODL, while CustomerProfileDB stays in place. The live spike is the next part of this demo.</p>
+      </aside>
+      <article class="sheet">
+        <h2>Peak night</h2>
+        <p>A promo goes out. Every app and every agent refreshes the same customer view at once. The live race — Oracle’s CPU against the ODL — sits on this screen once the load generator is running.</p>
+      </article>
+    </section>
+
+    <section id="panel-fail" class="panel" data-panel="fail" hidden>
+      <div class="why">
+        <p><strong>Why an ODL</strong> Customers still get an answer when one side is down. Orders wait. They do not vanish.</p>
+        <p><strong>Why MongoDB</strong> A replica set elects a new primary in seconds. Oracle can do this with RAC and Data Guard. Standing that up costs more and takes longer.</p>
+      </div>
+      <aside class="hood">
+        <h2>Under the hood</h2>
+        <p>Two drills. Stop the MongoDB primary and watch an election while reads continue. Stop Oracle and watch new accounts stay <code>RETRYING</code> in the outbox until CustomerProfileDB is back. The lost-order counter is the number of accepts that never landed in MongoDB or were dropped from the outbox. It is meant to stay at zero. The buttons arrive with the replica set.</p>
+      </aside>
+      <article class="sheet">
+        <h2>When things fail</h2>
+        <p>High availability is the other half of the pain. This screen will stop a MongoDB primary, and stop Oracle, without losing an order that was accepted.</p>
       </article>
     </section>
   </main>

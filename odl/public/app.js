@@ -363,8 +363,14 @@ $("btn-again").addEventListener("click", () => {
 
 $("btn-fresh").addEventListener("click", freshId);
 
+$("hood-toggle").addEventListener("click", () => {
+  const on = document.body.classList.toggle("show-hood");
+  $("hood-toggle").setAttribute("aria-pressed", on ? "true" : "false");
+  $("hood-toggle").textContent = on ? "Hide the machinery" : "Under the hood";
+});
+
 showTab("read");
 freshId();
-loadSamples().then(() => search("สมชาย")).catch((error) => {
+loadSamples().then(() => search("สุภา")).catch((error) => {
   $("search-source").textContent = error.message;
 });

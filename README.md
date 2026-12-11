@@ -63,20 +63,22 @@ cp .env.example .env          # optional: change SEED_ACCOUNTS (default 20 000 c
 
 ## Run of show (≈ 20 min)
 
-**0 · Set the scene (2 min).** The legacy CRM and billing estate runs on Oracle. The goal is a platform that is cheaper to run and easier to change, without a big-bang cut-over. The ODL is the step that lets new channels and modernised services move first while CustomerProfileDB stays the system of record.
+The click-by-click presenter script is `docs/demo-script.md` (pain, proof, path, told through one customer, สุภา).
 
-**1 · Customer 360, Oracle vs MongoDB (5 min)** – tab ①
+**0 · Set the scene (2 min).** The legacy CRM and billing estate runs on Oracle. RAC and Data Guard can scale it and fail it over. The pain is the cost, the specialist time, and how long that takes. The goal is a platform that is cheaper to run and easier to change, without a big-bang cut-over. The ODL is the step that lets new channels and modernised services move first while CustomerProfileDB stays the system of record.
+
+**1 · What the agent sees (5 min)** – tab ①
 1. Click a sample customer (or search a Thai name such as `สมชาย`, which uses Atlas Search with the Thai analyzer).
 2. Left: the legacy query, with **8 joins across 6 CustomerProfileDB tables**. It returns N flattened rows (CA × BA × SA × lines) that the application must re-assemble. Greyed cells are duplicated data.
 3. Right: **one indexed read** returns one document, ready to render.
 4. Talking point: the timings are real but measured on a laptop with synthetic data. The difference that holds at scale is the **shape of the work**, not the absolute milliseconds. (For production evidence, use real customer POC numbers rather than this demo.)
 
-**2 · Live change from the legacy app (4 min)** – tab ②
+**2 · Changes everywhere in seconds (4 min)** – tab ②
 1. The mobile number is already filled in from tab ①. Change the line status to *Suspend - Debt* and click **Update in Oracle**. This mimics an CustomerProfileDB screen writing straight to Oracle; the ODL is not called.
 2. The big counter shows how long the change took to appear in the Customer 360 document (typically around 1–3 s on a laptop: LogMiner poll + Kafka + projector).
 3. Optional: open Kafka UI → topic `telco.CPDB.CP_ASSET_INSTANCE` to show the Debezium before/after event.
 
-**3 · MongoDB-first write (6 min)** – tab ③
+**3 · Open a new line in one step (6 min)** – tab ③
 1. Submit the form. This is the legacy route `POST /customer-account/v3/customer/accounts`, the same route AMP's converted service exposes. The response is `200 {accountNo, accountId}` in milliseconds.
 2. The timeline turns green step by step: **committed to MongoDB → written to Oracle CustomerProfileDB → captured back by CDC**. The Oracle rows are shown so the audience can see the record landed in CustomerProfileDB.
 3. Show the legacy error contract: click *invalid* next to idCardNum → `422 EB0048`. Submit the same ID twice → `422 EB0698 Failed Qualification`. Pick zipcode `99999` → `EX0023`. Pick activity *New* → `400 EX5007`.
