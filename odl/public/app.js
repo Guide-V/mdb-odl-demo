@@ -437,6 +437,7 @@ $("btn-again").addEventListener("click", () => {
 $("btn-fresh").addEventListener("click", freshId);
 
 const loadUi = { running: false, target: "oracle", enabled: true };
+let loadGen = 0;
 
 function fmt(value, suffix) {
   if (value == null || Number.isNaN(value)) return "–";
@@ -501,20 +502,26 @@ function paintLoad(body) {
 }
 
 async function refreshLoad() {
+  const gen = ++loadGen;
   try {
-    paintLoad(await getJson("/api/load"));
+    const body = await getJson("/api/load");
+    if (gen !== loadGen) return;
+    paintLoad(body);
   } catch (error) {
-    $("load-caption").textContent = error.message;
+    if (gen === loadGen) $("load-caption").textContent = error.message;
   }
 }
 
 async function postLoad(body) {
+  const gen = ++loadGen;
   const response = await fetch("/api/load", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  paintLoad(await response.json());
+  const payload = await response.json();
+  if (gen !== loadGen) return;
+  paintLoad(payload);
 }
 
 $("btn-spike").addEventListener("click", () => {
