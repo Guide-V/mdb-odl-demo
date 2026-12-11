@@ -7,6 +7,7 @@ import { extname, join, normalize } from "node:path";
 import oracledb from "oracledb";
 import { mongoClient } from "./mongo.js";
 import { createDrills } from "./drills.js";
+import { addFourthMember } from "./scale.js";
 import { buildCustomer360, esimAddon, rowFromRaw } from "./model.js";
 import {
   ACCOUNT_SEQ_START, composeCreateRows, formatAccountNo, validateCreateAccount, RequestError,
@@ -477,6 +478,22 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/drills/restore-oracle") {
       send(res, 200, await drills.restoreOracle());
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/scale/node") {
+      const added = await addFourthMember(client, uri);
+      let spread = null;
+      try {
+        const response = await fetch(`${process.env.LOADGEN_URL || ""}/control`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ running: true, target: "odl", spread: true }),
+        });
+        spread = await response.json();
+      } catch (error) {
+        spread = { enabled: false, mode: "lite", message: error.message };
+      }
+      send(res, 200, { ...added, load: spread });
       return;
     }
     if ((req.method === "GET" || req.method === "POST") && url.pathname === "/api/load") {

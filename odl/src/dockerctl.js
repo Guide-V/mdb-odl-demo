@@ -4,9 +4,16 @@ import http from "node:http";
 
 const socketPath = process.env.DOCKER_SOCKET || "/var/run/docker.sock";
 
-export function dockerRequest(method, path, { socket = socketPath, timeout = 20000 } = {}) {
+export function dockerRequest(method, path, { socket = socketPath, timeout = 20000, body = null } = {}) {
+  const payload = body == null ? null : Buffer.from(JSON.stringify(body));
   return new Promise((resolve, reject) => {
-    const req = http.request({ socketPath: socket, path, method, timeout }, (res) => {
+    const req = http.request({
+      socketPath: socket,
+      path,
+      method,
+      timeout,
+      headers: payload ? { "content-type": "application/json", "content-length": payload.length } : {},
+    }, (res) => {
       const chunks = [];
       res.on("data", (chunk) => chunks.push(chunk));
       res.on("end", () => {
@@ -27,7 +34,7 @@ export function dockerRequest(method, path, { socket = socketPath, timeout = 200
     });
     req.on("error", reject);
     req.on("timeout", () => req.destroy(new Error("docker socket timeout")));
-    req.end();
+    req.end(payload || undefined);
   });
 }
 

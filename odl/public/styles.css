@@ -221,6 +221,8 @@ body.lost #orders-lost { color: var(--danger); }
 .swatch { display: inline-block; width: 18px; height: 3px; margin: 0 6px 2px 10px; vertical-align: middle; }
 .swatch.cpu { background: #e0b07a; }
 .swatch.ops { background: #1c6b44; }
+.path-list { margin: 0 0 16px; padding-left: 1.2em; display: grid; gap: 10px; }
+.path-list li { font-size: 16px; }
 
 .sheet {
   background: var(--panel);

@@ -490,6 +490,13 @@ function paintLoad(body) {
   } else if (loadUi.running) {
     $("load-caption").textContent = "The spike is on Oracle. This is the 8-join, once per lookup.";
   }
+  const latestNodes = latest.nodes || {};
+  const nodeText = Object.entries(latestNodes)
+    .map(([host, ops]) => `${host.split(":")[0]} ${ops}/s`)
+    .join(" · ");
+  $("node-reads").textContent = nodeText
+    ? `${body.spread || latest.spread ? "Reads spread across secondaries" : "Reads pinned to one secondary"}: ${nodeText}`
+    : "";
   drawChart(body.samples || []);
 }
 
@@ -518,6 +525,18 @@ $("btn-spike").addEventListener("click", () => {
 $("btn-target").addEventListener("click", () => {
   if (!loadUi.enabled) return;
   postLoad({ running: true, target: loadUi.target === "odl" ? "oracle" : "odl" });
+});
+
+$("btn-scale").addEventListener("click", async () => {
+  $("scale-note").textContent = "Starting a fourth MongoDB node and waiting for it to join…";
+  const response = await fetch("/api/scale/node", { method: "POST" });
+  const body = await response.json();
+  if (!response.ok) {
+    $("scale-note").textContent = body.message || "The node did not join.";
+    return;
+  }
+  $("scale-note").textContent = `${body.host} is ${body.state}. Reads now spread across secondaries. This is not sharding. The data is still one copy. Sharding is the Atlas story.`;
+  refreshLoad();
 });
 
 setInterval(refreshLoad, 1000);

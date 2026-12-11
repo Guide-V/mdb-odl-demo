@@ -94,7 +94,11 @@ function snapshot() {
     odlOps: state.odlOps,
     oracleErrors: state.oracleErrors,
     odlErrors: state.odlErrors,
+    nodes: { ...state.nodeOps },
+    readers: readHosts.length,
+    spread: state.spread,
   };
+  state.nodeOps = {};
   state.oracleLat = [];
   state.odlLat = [];
   state.oracleOps = 0;
@@ -143,13 +147,56 @@ async function oracleLookup(id) {
   }
 }
 
-async function odlLookup(id) {
-  await customer360.findOne({ _id: id }, { projection: { name: 1, mobiles: 1, status: 1 } });
+const readHosts = [];
+let slots = concurrency;
+let hostCursor = 0;
+const directClients = new Map();
+state.nodeOps = {};
+
+function directClient(host) {
+  if (!directClients.has(host)) {
+    const match = String(uri).match(/^mongodb:\/\/([^@]+)@/);
+    const auth = match ? match[1] : "";
+    const node = mongoClient(
+      `mongodb://${auth}@${host}/?directConnection=true&authSource=admin`,
+      { maxPoolSize: concurrency + 2 },
+    );
+    directClients.set(host, node);
+  }
+  return directClients.get(host);
 }
 
-async function worker() {
+async function refreshHosts() {
+  try {
+    const status = await client.db("admin").command({ replSetGetStatus: 1 });
+    const secondaries = (status.members || [])
+      .filter((member) => member.health === 1 && member.stateStr === "SECONDARY")
+      .map((member) => member.name);
+    const primary = (status.members || []).find((member) => member.stateStr === "PRIMARY");
+    const next = secondaries.length ? secondaries : (primary ? [primary.name] : []);
+    readHosts.splice(0, readHosts.length, ...next);
+  } catch {
+    readHosts.splice(0, readHosts.length);
+  }
+  // Pinned: one secondary, base workers. Spread: one worker-group per secondary.
+  // More than that on this laptop just contends.
+  const groups = state.spread ? Math.max(1, readHosts.length) : 1;
+  slots = concurrency * groups;
+}
+
+async function odlLookup(id) {
+  const pool = state.spread ? readHosts : readHosts.slice(0, 1);
+  const pinned = pool.length ? pool[hostCursor++ % pool.length] : null;
+  const collection = pinned
+    ? directClient(pinned).db(ODL_DB).collection("customer360")
+    : customer360;
+  await collection.findOne({ _id: id }, { projection: { name: 1, mobiles: 1, status: 1 } });
+  if (pinned) state.nodeOps[pinned] = (state.nodeOps[pinned] || 0) + 1;
+}
+
+async function worker(index) {
   while (true) {
-    if (!state.running) {
+    if (!state.running || index >= slots) {
       await new Promise((resolve) => setTimeout(resolve, 200));
       continue;
     }
@@ -174,14 +221,15 @@ async function worker() {
   }
 }
 
-for (let i = 0; i < concurrency; i += 1) {
-  worker().catch((error) => log(`worker stopped: ${error.message}`));
+for (let i = 0; i < concurrency * 4; i += 1) {
+  worker(i).catch((error) => log(`worker stopped: ${error.message}`));
 }
 
 async function sampleLoop() {
   while (true) {
     const started = Date.now();
     state.lastCpu = await dockerStats(oracleContainer);
+    if (state.target === "odl" || state.spread) await refreshHosts();
     snapshot();
     const wait = Math.max(200, 1000 - (Date.now() - started));
     await new Promise((resolve) => setTimeout(resolve, wait));
@@ -201,6 +249,7 @@ const server = createServer(async (req, res) => {
       if (typeof body.running === "boolean") state.running = body.running;
       if (body.target === "oracle" || body.target === "odl") state.target = body.target;
       if (typeof body.spread === "boolean") state.spread = body.spread;
+      if (state.target === "odl" || state.spread) await refreshHosts();
       send(res, 200, statsBody());
       return;
     }

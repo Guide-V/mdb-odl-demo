@@ -24,6 +24,7 @@
         <button type="button" id="tab-write" data-tab="write" aria-controls="panel-write">Open a new line in one step</button>
         <button type="button" id="tab-peak" data-tab="peak" aria-controls="panel-peak">Peak night</button>
         <button type="button" id="tab-fail" data-tab="fail" aria-controls="panel-fail">When things fail</button>
+        <button type="button" id="tab-path" data-tab="path" aria-controls="panel-path">The path from here</button>
       </nav>
     </div>
   </header>
@@ -217,6 +218,7 @@
         <div class="peak-actions">
           <button type="button" id="btn-spike">Start the spike</button>
           <button type="button" id="btn-target" class="ghost">Serve this spike from the ODL</button>
+          <button type="button" id="btn-scale" class="ghost">Add a node</button>
         </div>
         <div class="stats" id="load-stats">
           <div><span id="stat-cpu">–</span><small>Oracle CPU</small></div>
@@ -227,6 +229,8 @@
         </div>
         <svg id="load-chart" viewBox="0 0 640 170" role="img" aria-label="Oracle CPU and read throughput"></svg>
         <p class="legend"><i class="swatch cpu"></i> Oracle CPU, one core is 100 <i class="swatch ops"></i> Reads per second on the side serving the spike</p>
+        <p id="scale-note" class="hint">Adding a node widens the replica set and spreads reads across secondaries. It does not split the data. Sharding, which does, is the Atlas story.</p>
+        <p id="node-reads" class="odl-status"></p>
       </article>
     </section>
 
@@ -280,6 +284,27 @@
           <p id="drill-customer" class="odl-status"></p>
         </article>
       </div>
+    </section>
+
+    <section id="panel-path" class="panel" data-panel="path" hidden>
+      <div class="why">
+        <p><strong>Why an ODL</strong> Move the busy reads first. Then let new channels write. Retire a legacy module only after the ODL has owned it.</p>
+        <p><strong>Why MongoDB</strong> The document is the shape the channel wants, and a replica set is how that shape stays up. Splitting the data across shards is a later, Atlas-sized step.</p>
+      </div>
+      <aside class="hood">
+        <h2>Under the hood</h2>
+        <p>Read offload is the Customer 360 collection and the CDC projector. Writes are the outbox and the sync-back <code>MERGE</code>. Retiring a module means that endpoint stops writing the Oracle tables it used to own. A second region is a separate decision: Data Guard or GoldenGate on the Oracle side, another replica set or Atlas global clusters on this side. This laptop is one region.</p>
+      </aside>
+      <article class="sheet path">
+        <h2>Three steps, in this order</h2>
+        <ol class="path-list">
+          <li><strong>Read offload.</strong> The legacy screens stay. Promo-night reads move to Customer 360. Oracle keeps the headroom RAC would have been bought for.</li>
+          <li><strong>Writes through the ODL.</strong> New channels commit here and get an account number. The outbox keeps CustomerProfileDB honest until you choose to stop writing a given module.</li>
+          <li><strong>Retire one legacy module at a time.</strong> Create Account is the first. The next endpoint moves only after this one has run in production, not as a big-bang cut-over.</li>
+        </ol>
+        <h2>A second region</h2>
+        <p>What you watched is one region: three MongoDB nodes, one Oracle database, elections measured in seconds. A second region is real work on both sides. Oracle already has Data Guard. MongoDB has a second replica set, or Atlas global clusters when the data itself must be partitioned by region. The ODL does not skip that conversation. It means you do not have to start there.</p>
+      </article>
     </section>
   </main>
   <script src="/app.js"></script>

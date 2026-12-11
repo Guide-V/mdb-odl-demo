@@ -66,6 +66,9 @@ restore() {
       -d "{\"rowId\":\"${PROBE_ASSET}\",\"status\":\"${ORIGINAL_STATUS}\"}" \
       "$BASE/api/oracle/asset-status" >/dev/null || true
   fi
+  if [[ -f "${WORK}/iptables.rules" ]]; then
+    sudo -n iptables-legacy-restore < "${WORK}/iptables.rules" || true
+  fi
   rm -rf "$WORK"
 }
 trap restore EXIT
@@ -207,5 +210,78 @@ status="$(code_of POST /customer-account/v3/customer/accounts \
   "{\"activity\":\"Prospect\",\"idCardNum\":\"$NID\",\"firstName\":\"ควัน\",\"lastName\":\"ทดสอบ\",\"houseNo\":\"1/1\",\"zipcode\":\"10330\"}")"
 [[ "$status" == "422" ]] || fail "duplicate returned $status"
 expect 422 EB0698 "Failed Qualification"
+
+echo "== failure drills =="
+curl -sf -X POST "$BASE/api/drills/kill-primary" >/dev/null || fail "kill primary failed"
+election=""
+for _ in $(seq 1 50); do
+  curl -sf "$BASE/api/drills" >"$WORK/drill.json"
+  if [[ "$(jq -r '.mongo.phase' "$WORK/drill.json")" == "serving" ]]; then
+    election="$(jq -r '.mongo.electionMs' "$WORK/drill.json")"
+    break
+  fi
+  sleep 0.4
+done
+[[ "$election" =~ ^[0-9]+$ ]] || fail "primary election did not finish"
+name="$(curl -sf --max-time 20 "$BASE/api/customer360?id=CA00000020" | jq -r '.customer.name')"
+[[ "$name" == "สุภา นาคินทร์" ]] || fail "Customer 360 missed สุภา during failover"
+curl -sf -X POST "$BASE/api/drills/restore-mongo" >/dev/null || fail "restore mongo failed"
+lost="$(curl -sf "$BASE/api/drills" | jq -r '.orders.lost')"
+[[ "$lost" == "0" ]] || fail "lost $lost after the primary drill"
+echo "ok: primary election ${election}ms, lost ${lost}"
+
+curl -sf -X POST "$BASE/api/drills/kill-oracle" >/dev/null || fail "kill oracle failed"
+sleep 1
+name="$(curl -sf --max-time 20 "$BASE/api/customer360?id=CA00000020" | jq -r '.customer.name')"
+[[ "$name" == "สุภา นาคินทร์" ]] || fail "Customer 360 missed สุภา while Oracle was down"
+status="$(code_of POST /customer-account/v3/customer/accounts \
+  "{\"activity\":\"Prospect\",\"idCardNum\":\"$(python3 - <<'PY'
+import random
+body = "89" + "".join(str(random.randint(0, 9)) for _ in range(10))
+total = sum(int(body[i]) * (13 - i) for i in range(12))
+print(body + str((11 - (total % 11)) % 10))
+PY
+)\",\"firstName\":\"คิว\",\"lastName\":\"รอ\",\"houseNo\":\"2/2\",\"zipcode\":\"10330\"}")"
+[[ "$status" == "200" ]] || fail "create during Oracle outage returned $status $(cat "$WORK/body.json")"
+queued="$(jq -r '.accountId' "$WORK/body.json")"
+sleep 1
+curl -sf "$BASE/api/drills" >"$WORK/drill.json"
+[[ "$(jq -r '.orders.lost' "$WORK/drill.json")" == "0" ]] || fail "lost an order while Oracle was down"
+[[ "$(jq -r '.orders.retrying' "$WORK/drill.json")" -ge 1 ]] || fail "outage order was not RETRYING"
+echo "ok: Oracle down, $queued queued, lost 0"
+curl -sf -X POST "$BASE/api/drills/restore-oracle" >/dev/null || fail "restore oracle failed"
+drained=""
+for _ in $(seq 1 40); do
+  curl -sf "$BASE/api/timeline?accountId=$queued" >"$WORK/timeline.json" || true
+  if jq -e '.outboxStatus == "DONE"' "$WORK/timeline.json" >/dev/null; then
+    drained=yes
+    break
+  fi
+  sleep 3
+done
+[[ -n "$drained" ]] || fail "queued order did not drain: $(cat "$WORK/timeline.json")"
+[[ "$(curl -sf "$BASE/api/drills" | jq -r '.orders.lost')" == "0" ]] || fail "lost an order after restore"
+echo "ok: Oracle restored, $queued synced, lost 0"
+
+echo "== add a node =="
+curl -sf -X POST "$BASE/api/scale/node" >"$WORK/scale.json" || fail "add node failed $(cat "$WORK/scale.json" 2>/dev/null)"
+[[ "$(jq -r '.state' "$WORK/scale.json")" == "SECONDARY" || "$(jq -r '.state' "$WORK/scale.json")" == "PRIMARY" ]] \
+  || fail "mongo4 is $(jq -r '.state' "$WORK/scale.json")"
+echo "ok: $(jq -r '.host' "$WORK/scale.json") joined as $(jq -r '.state' "$WORK/scale.json")"
+
+echo "== offline =="
+sudo -n iptables-legacy-save >"$WORK/iptables.rules"
+sudo -n iptables-legacy -I OUTPUT 1 -o lo -j ACCEPT
+sudo -n iptables-legacy -I OUTPUT 2 -d 172.16.0.0/12 -j ACCEPT
+sudo -n iptables-legacy -I OUTPUT 3 -j REJECT
+sudo -n iptables-legacy -I DOCKER-USER 1 -i br-+ ! -o br-+ -j REJECT
+if curl -sf --max-time 5 https://example.com >/dev/null; then
+  fail "host could still reach the internet"
+fi
+curl -sf --max-time 15 "$BASE/api/customer360?id=CA00000020" | jq -e '.customer.name == "สุภา นาคินทร์"' >/dev/null \
+  || fail "Customer 360 failed with egress blocked"
+echo "ok: egress blocked, Customer 360 still served"
+sudo -n iptables-legacy-restore <"$WORK/iptables.rules"
+rm -f "$WORK/iptables.rules"
 
 echo "smoke-test passed"

@@ -7,7 +7,9 @@ A laptop demo of how MongoDB runs **alongside** a telco's legacy Oracle CRM esta
 | **1 · Read-only ODL** | Every change in the legacy CustomerProfileDB tables streams through Debezium → Kafka → MongoDB and becomes one Customer 360 document. Call-centre lookups by mobile, national ID or account number are a single indexed read, side by side with the legacy 8-join Oracle query. | System of record, unchanged |
 | **2 · Read-write ODL** | The modernised **Create Customer Account v3** endpoint (legacy route and error contract, as converted by AMP) commits to MongoDB first. A transactional outbox writes the same rows back into Oracle CPDB. Debezium then captures them, which closes the loop. Writes keep working while Oracle is down. | Still updated, asynchronously |
 
-Everything runs in Docker Compose: Oracle AI Database 26ai Free (`container-registry.oracle.com/database/free:latest`, Release 23.26.4.0.0), Kafka (KRaft), Kafka Connect (Debezium + MongoDB connector), MongoDB Atlas Local (8.0, with Search), and a small Node.js ODL service with a web UI.
+Everything runs in Docker Compose: Oracle AI Database 26ai Free (`container-registry.oracle.com/database/free:latest`, Release 23.26.4.0.0), Kafka (KRaft), Kafka Connect (Debezium + MongoDB connector), a 3-node MongoDB 8.0 community replica set (a fourth node is added live), and a small Node.js ODL service with a web UI.
+
+Atlas Local cannot run as a multi-node replica set, so this demo does not use it. What that gives up is Atlas Search and the Thai analyzer. Name search is a regex over the stored name. Sharding is not running here either. Widening the replica set spreads reads. Splitting the data is the Atlas story, and the screen says so.
 
 > **Data:** fully synthetic. Tables model a generic legacy customer-profile database (accounts, addresses, account–address links, zipcodes, billing profiles, asset instances), trimmed to the columns the demo uses. No customer data is included.
 
@@ -42,17 +44,18 @@ The **same** `buildCustomer360()` builds documents for both paths, so a customer
 
 ## Quick start
 
-**Prerequisites:** Docker Desktop (or Docker Engine + Compose v2) with **≥ 8 GB RAM** for Docker, ~12 GB free disk space, and `curl` + `jq` for the smoke test. Works on Intel/AMD and Apple Silicon (all images are multi-arch).
+**Prerequisites:** Docker Desktop (or Docker Engine + Compose v2) on a **16 GB RAM** laptop. Give Docker about 10 GB. The compose file sets a memory limit on every container (Oracle 4 GB, each MongoDB node 640 MB). ~12 GB free disk. `curl` and `jq` for the smoke test. Works on Intel/AMD and Apple Silicon (the images are multi-arch).
 
 ```bash
 cp .env.example .env          # optional: change SEED_ACCOUNTS (default 20 000 customers ≈ 180k Oracle rows)
 ./scripts/demo.sh up          # build, start, wait for seed + CDC snapshot + projection
-./scripts/smoke-test.sh       # end-to-end check of both stages
+./scripts/demo.sh up --lite   # same stack without the promo-night load generator
+./scripts/smoke-test.sh       # both stages, both failure drills, a live fourth node, and an offline read
 ```
 
 * Demo UI → http://localhost:3000
 * Kafka UI (topics, connectors, messages) → http://localhost:8080
-* MongoDB → `mongodb://admin:admin@localhost:27017/?directConnection=true` (Compass works)
+* MongoDB → `mongodb://admin:admin@localhost:27017/?authSource=admin` (Compass works against whichever node is published; that is `mongo1`)
 * Oracle → `CPDB/cpdb@//localhost:1521/FREEPDB1` (SQL Developer / DBeaver), or `./scripts/demo.sh sql`
 
 **The first start takes about 10–15 minutes**: Oracle initialises, LogMiner is enabled, the seed runs, then Debezium takes its snapshot. **Run it the day before** and leave the volumes in place. Restarts after that take about 1 minute. `./scripts/demo.sh reset` wipes everything.
@@ -84,7 +87,13 @@ The click-by-click presenter script is `docs/demo-script.md` (pain, proof, path,
 3. Show the legacy error contract: click *invalid* next to idCardNum → `422 EB0048`. Submit the same ID twice → `422 EB0698 Failed Qualification`. Pick zipcode `99999` → `EX0023`. Pick activity *New* → `400 EX5007`.
 4. **Resilience:** `./scripts/demo.sh oracle-down`, create 2–3 customers (they still succeed; status shows *RETRYING* and the outbox fills up). Then `./scripts/demo.sh oracle-up` (Oracle takes about 30–60 s to reopen) and watch the outbox drain and the timelines complete.
 
-**4 · Close (3 min).** Map it to the AMP plan. AMP converts the services (Create Account v3 is the first converted endpoint). The ODL lets those services go live on MongoDB **before** Oracle is retired, and CDC plus the outbox keep both sides consistent during the transition.
+**4 · Peak night.** Start the spike on Oracle, then **Serve this spike from the ODL**. Oracle's CPU should fall. The answers do not stop. RAC could absorb this too. It would not be ready by Friday.
+
+**5 · When things fail.** **Kill primary** and read the election timer. Customer 360 keeps answering. **Restore MongoDB**. **Kill Oracle**, open a new line, and watch Accepted go up while Lost stays at 0. **Restore Oracle** and watch the outbox drain. Lost stays at 0.
+
+**6 · Add a node, then the path.** On Peak night, **Add a node**. Throughput should rise because reads spread across secondaries. Say that this is not sharding. Open **The path from here**: read offload, writes through the ODL, retire one legacy module at a time. A second region is Data Guard or GoldenGate on one side and another replica set or Atlas global clusters on the other. This laptop is one region.
+
+**7 · Close (3 min).** Map it to the AMP plan. AMP converts the services (Create Account v3 is the first converted endpoint). The ODL lets those services go live on MongoDB **before** Oracle is retired, and CDC plus the outbox keep both sides consistent during the transition. The click-by-click version is `docs/demo-script.md`.
 
 ---
 
@@ -100,7 +109,7 @@ The click-by-click presenter script is `docs/demo-script.md` (pain, proof, path,
 
 | Area | Demo | Production direction |
 |---|---|---|
-| MongoDB | Atlas Local single-node replica set | Enterprise Advanced on the customer's private cloud (Kubernetes operator on OpenShift) or Atlas, with 3+ node replica sets |
+| MongoDB | 3-node community replica set in Docker, plus a fourth node added live. No Atlas Search | Enterprise Advanced on the customer's private cloud (Kubernetes operator on OpenShift) or Atlas, with Search and, when the data must split, sharding |
 | Kafka | Single KRaft broker + Kafka Connect | The customer's existing Kafka platform; RF=3; schema registry (Avro/Protobuf) |
 | CDC | Debezium LogMiner, `online_catalog` strategy | Debezium LogMiner/XStream, or Oracle GoldenGate if already licensed; size redo/archive log retention for snapshot and catch-up |
 | Projection | Node.js change-stream worker | The same pattern, or Atlas Stream Processing / Kafka Streams; add DLQ, metrics and alerts |
@@ -129,8 +138,10 @@ odl/src/syncback.js         Stage 2: outbox → Oracle
 odl/src/init.js             collections, indexes, search index, connector registration
 odl/public/                 demo UI (vanilla JS)
 odl/test/                   unit tests (node --test)
-scripts/demo.sh             up | status | oracle-down | oracle-up | sql | mongo | logs | reset
-scripts/smoke-test.sh       end-to-end checks for both stages
+scripts/demo.sh             up [--lite] | status | oracle-down | oracle-up | sql | mongo | logs | reset
+scripts/smoke-test.sh       both stages, both drills, the fourth node, and an offline read
+docs/demo-script.md         presenter script (pain, proof, path) for สุภา
+docs/closing-outline.md     slide outline that matches the in-app closing screen
 ```
 
 Unit tests (no Docker needed): `cd odl && npm install && npm test`. They cover the Customer 360 builder, grouping, account numbers, Thai ID checksum, both validation phases, write/CDC shape equivalence, and DDL ↔ MERGE column consistency.
@@ -144,4 +155,4 @@ Unit tests (no Docker needed): `cd odl && npm install && npm test`. They cover t
 * **Customer 360 count stuck at 0**: in Kafka UI, check that the topics `telco.CPDB.*` have messages. Then check `docker compose logs projector`.
 * **Oracle won't start on Apple Silicon**: `container-registry.oracle.com/database/free:latest` (override with `ORACLE_IMAGE`) is the official multi-arch Oracle AI Database 26ai Free image. Pull the native arm64 build (`docker pull --platform linux/arm64 "$ORACLE_IMAGE"`) and leave Rosetta emulation off. The listener is `localhost:1521`, the PDB service is `FREEPDB1`, and the CDB service is `FREE`. Init scripts are mounted at `/opt/oracle/scripts/setup` (from-scratch create) and `/opt/oracle/scripts/startup`. This image is prebuilt, so the first boot extracts the database and the startup hook enables LogMiner and loads the seed. After that the scripts no-op.
 * **Debezium and Oracle AI Database 26ai**: 26ai is the 23.26 release update (the version banner contains both `26ai` and `23.26`). Debezium 3.5 and later is runtime-compatible on LogMiner, including the JDBC metadata fix for the changed banner. Use Debezium 3.6 or newer and an Oracle JDBC driver from the 23.26 line. Do not capture 26ai-only types (BOOLEAN, vector, property graphs); this schema does not use them. XStream is not the tested path on 26ai.
-* **Name search returns `regex-fallback`**: the Atlas Search index is still building (it takes a few seconds after the first documents arrive).
+* **Name search returns `regex-fallback`**: this replica set has no Atlas Search. A stored Thai name such as `สุภา` or `สมชาย` still matches. The Thai analyzer and relevance ranking are the Atlas Search feature this laptop gave up so the failure drill could kill a real primary.

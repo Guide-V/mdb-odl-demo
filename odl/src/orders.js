@@ -31,6 +31,14 @@ export function primaryMember(status) {
   return (status?.members || []).find((member) => member.stateStr === "PRIMARY") || null;
 }
 
+export function configWithNode(config, host) {
+  const members = (config?.members || []).map((member) => ({ ...member }));
+  if (members.some((member) => member.host === host)) return { ...config, members };
+  const id = members.reduce((max, member) => Math.max(max, member._id), -1) + 1;
+  members.push({ _id: id, host, priority: 1 });
+  return { ...config, version: Number(config?.version || 1) + 1, members };
+}
+
 export function downMembers(status) {
   return (status?.members || []).filter((member) => member.health !== 1);
 }
