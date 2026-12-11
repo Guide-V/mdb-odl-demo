@@ -105,6 +105,60 @@ function greyDuplicates(table) {
   }
 }
 
+function renderTables(tables) {
+  const payload = tables || { rows: {} };
+  const rows = payload.rows || {};
+  const names = ["CP_ACCOUNT", "CP_ADDRESS", "CP_ACCNT_ADDR", "CP_ZIPCODE", "CP_BILL_PROFILE", "CP_ASSET_INSTANCE"];
+  $("oracle-tables").replaceChildren(...names.map((name) => {
+    const list = rows[name] || [];
+    const card = el("section");
+    card.className = "mini";
+    card.append(el("h3", `${name} · ${list.length}`));
+    const wrap = el("div");
+    wrap.className = "scroll";
+    const table = document.createElement("table");
+    const keys = list[0] ? Object.keys(list[0]) : [];
+    const head = document.createElement("thead");
+    const hr = document.createElement("tr");
+    for (const key of keys) hr.append(el("th", key));
+    head.append(hr);
+    const body = document.createElement("tbody");
+    for (const row of list) {
+      const tr = document.createElement("tr");
+      for (const key of keys) tr.append(el("td", row[key] == null ? "" : String(row[key])));
+      body.append(tr);
+    }
+    if (!list.length) {
+      const tr = document.createElement("tr");
+      tr.append(el("td", "No rows"));
+      body.append(tr);
+    }
+    table.append(head, body);
+    wrap.append(table);
+    card.append(wrap);
+    return card;
+  }));
+  const source = payload.source === "oracle"
+    ? "Read just now from CustomerProfileDB. Nothing here was copied by hand."
+    : (payload.warning || "Showing the CDC landing zone.");
+  $("tables-meta").textContent = source;
+}
+
+function renderAddon(doc) {
+  const addon = doc.extensions?.esim5g;
+  const note = $("addon-note");
+  if (!addon) {
+    note.textContent = "A new field on this document. No ALTER TABLE, no outage.";
+    return;
+  }
+  note.textContent = "That field is only on the document. Oracle's tables did not change, and nothing restarted.";
+  const block = el("section");
+  block.className = "fresh";
+  block.append(el("h3", addon.productName));
+  block.append(el("p", `${addon.status} · ICCID ${addon.iccid}`));
+  $("doc-card").append(block);
+}
+
 function renderDocument(doc) {
   const card = $("doc-card");
   const lines = [];
@@ -142,6 +196,7 @@ function renderDocument(doc) {
   if (!(doc.billingAccounts || []).length) {
     card.append(el("p", "Prospect. No billing account yet."));
   }
+  renderAddon(doc);
   return lines;
 }
 
@@ -168,6 +223,8 @@ async function loadCustomer(accountId) {
   const body = $("legacy-table").tBodies[0];
   body.replaceChildren(...rows.map(legacyRow));
   greyDuplicates($("legacy-table"));
+  renderTables(payload.tables);
+  $("join-sql").textContent = payload.joinSql || "";
   const timings = payload.timings || {};
   $("legacy-meta").textContent = `${rows.length} flattened row${rows.length === 1 ? "" : "s"} · ${timings.legacyMs ?? "–"} ms · duplicated cells are grey`;
   const assets = renderDocument(payload.customer);
@@ -330,6 +387,22 @@ document.querySelectorAll(".tabs button").forEach((button) => {
 $("search-form").addEventListener("submit", (event) => {
   event.preventDefault();
   search($("search").value.trim());
+});
+
+$("btn-addon").addEventListener("click", async () => {
+  if (!state.accountId) return;
+  $("addon-note").textContent = "Writing the new field…";
+  const response = await fetch("/api/customer360/addon", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ accountId: state.accountId }),
+  });
+  const body = await response.json();
+  if (!response.ok) {
+    $("addon-note").textContent = body.message || "The add-on could not be saved.";
+    return;
+  }
+  await loadCustomer(state.accountId);
 });
 
 $("change-form").addEventListener("submit", updateInOracle);

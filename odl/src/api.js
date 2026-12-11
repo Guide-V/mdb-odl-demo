@@ -6,11 +6,14 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { MongoClient } from "mongodb";
 import oracledb from "oracledb";
-import { buildCustomer360 } from "./model.js";
+import { buildCustomer360, esimAddon, rowFromRaw } from "./model.js";
 import {
   ACCOUNT_SEQ_START, composeCreateRows, formatAccountNo, validateCreateAccount, RequestError,
 } from "./validate.js";
-import { legacyJoinSql, updateAssetSql } from "./legacysql.js";
+import {
+  accountTreeSql, addressTreeSql, assetTreeSql, billTreeSql, legacyJoinSql, linkTreeSql,
+  updateAssetSql, zipTreeSql,
+} from "./legacysql.js";
 import { ODL_DB, RAW_DB } from "./tables.js";
 
 const uri = process.env.MONGODB_URI
@@ -162,6 +165,84 @@ async function createAccount(body) {
   return created;
 }
 
+const TABLE_QUERIES = [
+  ["CP_ACCOUNT", accountTreeSql],
+  ["CP_ADDRESS", addressTreeSql],
+  ["CP_ACCNT_ADDR", linkTreeSql],
+  ["CP_ZIPCODE", zipTreeSql],
+  ["CP_BILL_PROFILE", billTreeSql],
+  ["CP_ASSET_INSTANCE", assetTreeSql],
+];
+
+function plainRows(rows) {
+  return (rows || []).map((row) => {
+    const copy = {};
+    for (const [key, value] of Object.entries(row)) copy[key.toUpperCase()] = value;
+    return copy;
+  });
+}
+
+async function oracleTables(accountId) {
+  return withOracle(async (connection) => {
+    const rows = {};
+    for (const [name, sql] of TABLE_QUERIES) {
+      const result = await connection.execute(sql, { row_id: accountId }, { outFormat: oracledb.OUT_FORMAT_OBJECT });
+      rows[name] = plainRows(result.rows);
+    }
+    return { source: "oracle", rows };
+  });
+}
+
+async function rawTables(accountId) {
+  const accounts = (await raw.collection("CP_ACCOUNT").find({
+    $or: [{ "_id.ROW_ID": accountId }, { ROOT_ROW_ID: accountId }],
+  }).toArray()).map(rowFromRaw);
+  const accountIds = accounts.map((account) => account.ROW_ID);
+  const links = (await raw.collection("CP_ACCNT_ADDR").find({
+    ACCOUNT_ID: { $in: accountIds },
+  }).toArray()).map(rowFromRaw);
+  const addresses = (await raw.collection("CP_ADDRESS").find({
+    "_id.ROW_ID": { $in: links.map((link) => link.ADDRESS_ID) },
+  }).toArray()).map(rowFromRaw);
+  const zips = (await raw.collection("CP_ZIPCODE").find({
+    "_id.ZIPCODE": { $in: addresses.map((address) => address.ZIPCODE) },
+  }).toArray()).map(rowFromRaw);
+  const bills = (await raw.collection("CP_BILL_PROFILE").find({
+    ACCOUNT_ID: { $in: accountIds },
+  }).toArray()).map(rowFromRaw);
+  const serviceIds = accounts.filter((account) => account.ACCOUNT_TYPE === "Service").map((account) => account.ROW_ID);
+  const assets = (await raw.collection("CP_ASSET_INSTANCE").find({
+    SERVICE_ACCOUNT_ID: { $in: serviceIds },
+  }).toArray()).map(rowFromRaw);
+  const pick = (list, fields) => list.map((row) => {
+    const copy = {};
+    for (const field of fields) copy[field] = row[field] ?? null;
+    return copy;
+  });
+  return {
+    source: "telco_raw",
+    rows: {
+      CP_ACCOUNT: pick(accounts, ["ROW_ID", "ACCOUNT_TYPE", "ACCOUNT_NUM", "NAME", "STATUS_CD", "PARENT_ROW_ID"]),
+      CP_ADDRESS: pick(addresses, ["ROW_ID", "ADDR_LINE1", "SUBDISTRICT_TH", "DISTRICT_TH", "PROVINCE_TH", "ZIPCODE"]),
+      CP_ACCNT_ADDR: pick(links, ["ROW_ID", "ACCOUNT_ID", "ADDRESS_ID", "ADDR_TYPE_CD"]),
+      CP_ZIPCODE: pick(zips, ["ZIPCODE", "SUBDISTRICT_TH", "DISTRICT_TH", "PROVINCE_TH"]),
+      CP_BILL_PROFILE: pick(bills, ["ROW_ID", "ACCOUNT_ID", "BILL_CYCLE", "PAYMENT_METHOD", "BILL_LANG"]),
+      CP_ASSET_INSTANCE: pick(assets, ["ROW_ID", "SERVICE_ACCOUNT_ID", "MSISDN", "STATUS_CD", "PRODUCT_NAME"]),
+    },
+  };
+}
+
+async function customerTables(accountId) {
+  try {
+    return await oracleTables(accountId);
+  } catch (error) {
+    log(`oracle tables fallback: ${error.message}`);
+    const landed = await rawTables(accountId);
+    landed.warning = "Oracle is not answering. Showing the CDC landing zone.";
+    return landed;
+  }
+}
+
 async function legacyRows(accountId) {
   return withOracle(async (connection) => {
     const result = await connection.execute(
@@ -286,11 +367,32 @@ const server = createServer(async (req, res) => {
       let legacy = [];
       const legacyStarted = Date.now();
       try { legacy = await legacyRows(doc._id); } catch (error) { legacy = [{ error: error.message }]; }
+      const tables = await customerTables(doc._id);
       send(res, 200, {
         customer: doc,
         legacy,
+        tables,
+        joinSql: legacyJoinSql,
         timings: { customerMs, legacyMs: Date.now() - legacyStarted },
       });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/customer360/addon") {
+      const body = await readJson(req);
+      const accountId = body.accountId;
+      if (!accountId) throw new RequestError(400, "EX5007", "accountId is required");
+      const addon = esimAddon();
+      const updated = await customer360.findOneAndUpdate(
+        { _id: accountId },
+        { $set: { "extensions.esim5g": addon } },
+        { returnDocument: "after" },
+      );
+      const doc = updated?.accountId ? updated : updated?.value;
+      if (!doc) {
+        send(res, 404, { message: "Customer was not found" });
+        return;
+      }
+      send(res, 200, { accountId, extensions: doc.extensions });
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/outbox") {

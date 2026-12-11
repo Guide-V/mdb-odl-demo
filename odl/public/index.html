@@ -49,12 +49,18 @@
         <h2>On the desk tonight</h2>
         <div id="samples" class="stack"></div>
       </aside>
-      <div class="split">
+      <div class="compare">
         <article class="sheet">
           <header>
-            <h2>Oracle · the join the screen runs</h2>
+            <h2>Six Oracle tables</h2>
+            <p id="tables-meta" class="hint">The rows CustomerProfileDB holds for this one person.</p>
+          </header>
+          <div id="oracle-tables" class="table-grid"></div>
+          <header class="join-head">
+            <h2>The join that describes them</h2>
             <p id="legacy-meta" class="hint">Flattened rows the legacy app has to reassemble.</p>
           </header>
+          <pre id="join-sql" class="sql"></pre>
           <div class="scroll">
             <table id="legacy-table">
               <thead>
@@ -75,10 +81,14 @@
         </article>
         <article class="sheet">
           <header>
-            <h2>What the agent sees</h2>
+            <h2>One Customer 360 document</h2>
             <p id="doc-meta" class="hint">One document, ready to render.</p>
           </header>
           <div id="doc-card" class="card"></div>
+          <div class="addon">
+            <button type="button" id="btn-addon">Add eSIM / 5G add-on</button>
+            <p id="addon-note" class="hint">A new field on this document. No ALTER TABLE, no outage.</p>
+          </div>
         </article>
       </div>
     </section>

@@ -2,7 +2,7 @@
 // A cold start (no resume token) rebuilds every customer, then follows the stream.
 
 import { MongoClient } from "mongodb";
-import { buildCustomer360, rowFromRaw } from "./model.js";
+import { buildCustomer360, rowFromRaw, withExtensions } from "./model.js";
 import { ODL_DB, RAW_DB, RAW_TABLES } from "./tables.js";
 import { ensureCustomer360 } from "./init.js";
 
@@ -80,13 +80,14 @@ async function readCustomerParts(raw, odl, caIds) {
   }).toArray()).map(rowFromRaw);
   const existing = await odl.collection("customer360").find(
     { _id: { $in: caIds } },
-    { projection: { _id: 1 } },
+    { projection: { extensions: 1 } },
   ).toArray();
   return { accounts, addresses, links, zipcodes: zips, billProfiles: bills, assets, existing };
 }
 
 async function writeCustomers(customer360, caIds, parts) {
-  const docs = buildCustomer360(parts);
+  const previous = new Map((parts.existing || []).map((doc) => [doc._id, doc]));
+  const docs = buildCustomer360(parts).map((doc) => withExtensions(doc, previous.get(doc._id)));
   const present = new Set(docs.map((doc) => doc._id));
   const ops = docs.map((doc) => ({
     replaceOne: { filter: { _id: doc._id }, replacement: doc, upsert: true },

@@ -179,7 +179,32 @@ button:hover { background: var(--brass-deep); }
 .stack button small { color: #d9d0c0; }
 .stack button[aria-current="true"] { outline: 2px solid var(--brass); }
 
-.split { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 16px; min-width: 0; }
+.split, .compare { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 16px; min-width: 0; }
+.table-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mini { background: #f7f3ea; border-radius: 10px; padding: 8px; min-width: 0; }
+.mini h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: 0.04em; }
+.mini .scroll { max-height: 120px; }
+.mini table { font-size: 11px; }
+.join-head { margin-top: 14px; }
+.sql {
+  background: #1b2822;
+  color: #f3ecdf;
+  border-radius: 10px;
+  padding: 8px 10px;
+  max-height: 88px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+}
+.addon { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.addon .hint { color: var(--muted); margin: 0; }
+.fresh {
+  background: var(--green-soft);
+  border-radius: 10px;
+  padding: 8px 10px;
+  outline: 2px solid var(--green);
+}
 
 .sheet {
   background: var(--panel);
@@ -232,7 +257,7 @@ td.dup { color: var(--dup); }
 .timeline li[data-state="done"] { background: var(--green-soft); color: var(--green); }
 
 @media (max-width: 1100px) {
-  .panel[data-panel="read"], .panel[data-panel="write"], .split, .change-form, .why { grid-template-columns: 1fr; }
+  .panel[data-panel="read"], .panel[data-panel="write"], .split, .compare, .change-form, .why, .table-grid { grid-template-columns: 1fr; }
   .top, .top-actions { flex-direction: column; align-items: stretch; }
   .tabs { justify-content: flex-start; max-width: none; }
 }

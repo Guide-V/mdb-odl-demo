@@ -22,7 +22,11 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 **Say, pointing at the ribbon.** "Why an ODL: the agent asked for one customer. Why MongoDB: the screen already wants one document."
 
-**Say, pointing left then right.** "On the left, the legacy screen runs a join across six tables. The grey cells are the same name and the same address, repeated once per line. On the right, that is สุภา. One read. The agent can talk."
+**Say, pointing left then right.** "On the left are the six CustomerProfileDB tables that hold สุภา, and under them the join the legacy screen runs to make one answer. The grey cells are the same name and the same address, repeated once per line. On the right, that is สุภา. One document. The agent can talk."
+
+**Click.** **Add eSIM / 5G add-on**.
+
+**Say.** "That field was not in the model this morning. It is on her document now. Oracle did not get an ALTER TABLE. Nothing restarted. The tables on the left are the same shape they were a second ago."
 
 **If an architect leans in.** Turn on *Under the hood*. Name LogMiner, Kafka, `telco_raw`, and the projector. Then turn it off again.
 
