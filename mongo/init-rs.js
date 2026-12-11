@@ -72,3 +72,26 @@ if (!ready) {
   print("telco-odl: replica set did not reach 3 healthy members");
   quit(1);
 }
+
+const searchUser = "mongotUser";
+const searchPass = process.env.MONGOT_PASSWORD || "";
+if (!searchPass) {
+  print("telco-odl: MONGOT_PASSWORD is empty");
+  quit(1);
+}
+let searchUserExists = false;
+try {
+  searchUserExists = Boolean(admin.getUser(searchUser));
+} catch (error) {
+  searchUserExists = false;
+}
+if (!searchUserExists) {
+  admin.createUser({
+    user: searchUser,
+    pwd: searchPass,
+    roles: ["searchCoordinator"],
+  });
+  print("telco-odl: created mongotUser with searchCoordinator");
+} else {
+  print("telco-odl: mongotUser already exists");
+}

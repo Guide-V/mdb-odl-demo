@@ -20,6 +20,23 @@ need curl
 need jq
 need python3
 
+require_search() {
+  local q="$1" needle="$2" label="$3"
+  local start=${SECONDS} body=""
+  while [ $((SECONDS - start)) -lt 20 ]; do
+    if curl -sf --max-time 5 --get "$BASE/api/search" --data-urlencode "q=$q" >"$WORK/search.json"; then
+      if [[ "$(jq -r '.source' "$WORK/search.json")" == "search" ]] \
+        && jq -e --arg n "$needle" '[.customers[].name] | any(contains($n))' "$WORK/search.json" >/dev/null; then
+        echo "ok: $label via search in $((SECONDS - start))s"
+        return 0
+      fi
+    fi
+    body="$(cat "$WORK/search.json" 2>/dev/null || true)"
+    sleep 0.5
+  done
+  fail "$label did not return from search: ${body}"
+}
+
 code_of() {
   local method="$1" path="$2" body="${3:-}"
   if [[ -n "$body" ]]; then
@@ -86,11 +103,8 @@ curl -sf "$BASE/api/samples" | jq -e 'map(.accountId) | index("CA00000001") != n
   || fail "sample CA00000001 missing"
 echo "ok: samples"
 
-search="$(curl -sf --get "$BASE/api/search" --data-urlencode "q=สมชาย")"
-source="$(jq -r '.source' <<<"$search")"
-[[ "$source" == "search" || "$source" == "regex-fallback" ]] || fail "unexpected search source $source"
-[[ "$(jq -r '.customers | length' <<<"$search")" -ge 1 ]] || fail "สมชาย returned no customers"
-echo "ok: name search สมชาย via $source"
+require_search "สมชาย" "สมชาย" "name search สมชาย"
+require_search "สุภา" "สุภา" "name search สุภา"
 
 read="$(curl -sf "$BASE/api/customer360?id=CA00000020")"
 [[ "$(jq -r '.customer.name' <<<"$read")" == "สุภา นาคินทร์" ]] || fail "unexpected customer name"
@@ -175,6 +189,7 @@ done
 jq -e --arg id "$account_id" '.oracleRows.account[0].ROW_ID == $id and .oracleRows.account[0].STATUS_CD == "Prospect"' "$WORK/timeline.json" >/dev/null \
   || fail "Oracle row missing for $account_id"
 echo "ok: outbox merged and CDC captured $account_id"
+require_search "ควัน" "ควัน" "search finds the CDC-synced customer"
 
 echo "== peak night =="
 load="$(curl -sf "$BASE/api/load" || echo '{"enabled":false}')"
@@ -229,6 +244,7 @@ curl -sf -X POST "$BASE/api/drills/restore-mongo" >/dev/null || fail "restore mo
 lost="$(curl -sf "$BASE/api/drills" | jq -r '.orders.lost')"
 [[ "$lost" == "0" ]] || fail "lost $lost after the primary drill"
 echo "ok: primary election ${election}ms, lost ${lost}"
+require_search "สุภา" "สุภา" "search after primary election"
 
 curl -sf -X POST "$BASE/api/drills/kill-oracle" >/dev/null || fail "kill oracle failed"
 sleep 1
@@ -268,6 +284,7 @@ curl -sf -X POST "$BASE/api/scale/node" >"$WORK/scale.json" || fail "add node fa
 [[ "$(jq -r '.state' "$WORK/scale.json")" == "SECONDARY" || "$(jq -r '.state' "$WORK/scale.json")" == "PRIMARY" ]] \
   || fail "mongo4 is $(jq -r '.state' "$WORK/scale.json")"
 echo "ok: $(jq -r '.host' "$WORK/scale.json") joined as $(jq -r '.state' "$WORK/scale.json")"
+require_search "สมชาย" "สมชาย" "search after the fourth node joined"
 
 echo "== offline =="
 sudo -n iptables-legacy-save >"$WORK/iptables.rules"
@@ -280,7 +297,8 @@ if curl -sf --max-time 5 https://example.com >/dev/null; then
 fi
 curl -sf --max-time 15 "$BASE/api/customer360?id=CA00000020" | jq -e '.customer.name == "สุภา นาคินทร์"' >/dev/null \
   || fail "Customer 360 failed with egress blocked"
-echo "ok: egress blocked, Customer 360 still served"
+require_search "สมชาย" "สมชาย" "search with egress blocked"
+echo "ok: egress blocked, Customer 360 and search still served"
 sudo -n iptables-legacy-restore <"$WORK/iptables.rules"
 rm -f "$WORK/iptables.rules"
 

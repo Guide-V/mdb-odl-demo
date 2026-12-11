@@ -7,6 +7,32 @@ import { configWithNode } from "./orders.js";
 const NODE = "telco-odl-mongo4";
 const HOST = "mongo4:27017";
 
+async function chownVolume(image, volume) {
+  const name = "telco-odl-mongo4-perm";
+  await dockerRequest("DELETE", `/containers/${name}?force=true`).catch(() => {});
+  await dockerRequest("POST", `/containers/create?name=${name}`, {
+    body: {
+      Image: image,
+      User: "0:0",
+      Cmd: ["bash", "-lc", "mkdir -p /data/db && chown -R 1000:1000 /data/db"],
+      HostConfig: { Binds: [`${volume}:/data/db`] },
+    },
+  });
+  await startContainer(name);
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    const info = await dockerRequest("GET", `/containers/${name}/json`);
+    if (info.State?.Status === "exited") {
+      const code = info.State.ExitCode;
+      await dockerRequest("DELETE", `/containers/${name}?force=true`).catch(() => {});
+      if (code !== 0) throw new Error(`mongo4 data directory chown exited ${code}`);
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error("mongo4 data directory chown did not finish");
+}
+
 async function exists(name) {
   try {
     await dockerRequest("GET", `/containers/${name}/json`);
@@ -31,11 +57,13 @@ export async function ensureFourthNode() {
   const volume = binds.find((bind) => bind.includes("mongo4-data"))?.split(":")[0];
   if (volume) {
     await dockerRequest("POST", "/volumes/create", { body: { Name: volume } }).catch(() => {});
+    await chownVolume(spec.Config.Image, volume);
   }
   await dockerRequest("POST", `/containers/create?name=${NODE}`, {
     body: {
       Image: spec.Config.Image,
       Hostname: "mongo4",
+      User: "1000:1000",
       Cmd: spec.Config.Cmd,
       Env: spec.Config.Env,
       HostConfig: {

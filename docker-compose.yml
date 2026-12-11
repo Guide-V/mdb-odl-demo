@@ -125,10 +125,9 @@ services:
         condition: service_healthy
     mem_limit: 512m
 
-  # Community replica set. Atlas Local cannot form a multi-node set, so
-  # lucene.thai search is not available here. Name search falls back to a regex.
+  # Community replica set plus one mongot. Search needs mongod 8.3 or later.
   mongo-key:
-    image: ${MONGO_IMAGE:-mongo:8.0}
+    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
     user: "0:0"
     volumes:
       - mongo-key:/keyfile
@@ -136,67 +135,89 @@ services:
     entrypoint: ["bash", "/init-key.sh"]
     restart: "no"
 
-  mongo1:
-    image: ${MONGO_IMAGE:-mongo:8.0}
-    hostname: mongo1
-    container_name: telco-odl-mongo1
+  # Existing data directories may be owned by the old image's uid. mongod runs as 1000.
+  mongo-data-perm:
+    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
+    user: "0:0"
     depends_on:
       mongo-key:
         condition: service_completed_successfully
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/keyfile/mongo-keyfile", "--wiredTigerCacheSizeGB", "0.25"]
+    volumes:
+      - mongo1-data:/data/mongo1
+      - mongo2-data:/data/mongo2
+      - mongo3-data:/data/mongo3
+      - mongo-key:/keyfile
+    entrypoint: ["bash", "-lc"]
+    command: ["chown -R 1000:1000 /data/mongo1 /data/mongo2 /data/mongo3 /keyfile && chmod 400 /keyfile/mongo-keyfile || true"]
+    restart: "no"
+
+  mongo1:
+    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
+    hostname: mongo1
+    container_name: telco-odl-mongo1
+    user: "1000:1000"
+    depends_on:
+      mongo-data-perm:
+        condition: service_completed_successfully
+    command: ["mongod", "--config", "/etc/mongod.conf"]
     ports:
       - "${MONGO_PORT:-27017}:27017"
     volumes:
       - mongo1-data:/data/db
       - mongo-key:/keyfile:ro
-    mem_limit: 640m
+      - ./mongo/mongod.conf:/etc/mongod.conf:ro
+    mem_limit: 512m
     healthcheck:
       test: ["CMD-SHELL", "mongosh --quiet --eval 'quit(db.hello().ok ? 0 : 1)'"]
       interval: 5s
       timeout: 5s
       retries: 40
-      start_period: 20s
+      start_period: 30s
 
   mongo2:
-    image: ${MONGO_IMAGE:-mongo:8.0}
+    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
     hostname: mongo2
     container_name: telco-odl-mongo2
+    user: "1000:1000"
     depends_on:
-      mongo-key:
+      mongo-data-perm:
         condition: service_completed_successfully
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/keyfile/mongo-keyfile", "--wiredTigerCacheSizeGB", "0.25"]
+    command: ["mongod", "--config", "/etc/mongod.conf"]
     volumes:
       - mongo2-data:/data/db
       - mongo-key:/keyfile:ro
-    mem_limit: 640m
+      - ./mongo/mongod.conf:/etc/mongod.conf:ro
+    mem_limit: 512m
     healthcheck:
       test: ["CMD-SHELL", "mongosh --quiet --eval 'quit(db.hello().ok ? 0 : 1)'"]
       interval: 5s
       timeout: 5s
       retries: 40
-      start_period: 20s
+      start_period: 30s
 
   mongo3:
-    image: ${MONGO_IMAGE:-mongo:8.0}
+    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
     hostname: mongo3
     container_name: telco-odl-mongo3
+    user: "1000:1000"
     depends_on:
-      mongo-key:
+      mongo-data-perm:
         condition: service_completed_successfully
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/keyfile/mongo-keyfile", "--wiredTigerCacheSizeGB", "0.25"]
+    command: ["mongod", "--config", "/etc/mongod.conf"]
     volumes:
       - mongo3-data:/data/db
       - mongo-key:/keyfile:ro
-    mem_limit: 640m
+      - ./mongo/mongod.conf:/etc/mongod.conf:ro
+    mem_limit: 512m
     healthcheck:
       test: ["CMD-SHELL", "mongosh --quiet --eval 'quit(db.hello().ok ? 0 : 1)'"]
       interval: 5s
       timeout: 5s
       retries: 40
-      start_period: 20s
+      start_period: 30s
 
   mongo-init:
-    image: ${MONGO_IMAGE:-mongo:8.0}
+    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
     network_mode: "service:mongo1"
     depends_on:
       mongo1:
@@ -211,8 +232,29 @@ services:
     volumes:
       - ./mongo/init-replica.sh:/init/init-replica.sh:ro
       - ./mongo/init-rs.js:/init/init-rs.js:ro
+      - ./mongo/secrets/mongot-password:/secrets/mongot-password:ro
     entrypoint: ["bash", "/init/init-replica.sh"]
     restart: "no"
+
+  mongot:
+    image: ${MONGOT_IMAGE:-mongodb/mongodb-community-search:1.79.1}
+    hostname: mongot
+    container_name: telco-odl-mongot
+    mem_limit: 512m
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+    volumes:
+      - mongot-data:/data/mongot
+      - ./mongo/mongot.conf:/mongot-on-prem/config.default.yml:ro
+      - ./mongo/secrets/mongot-password:/passwordFile:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://mongot:8080/health | grep -q SERVING"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 40s
+    restart: unless-stopped
 
   odl-init:
     build:
@@ -223,6 +265,8 @@ services:
         condition: service_healthy
       mongo-init:
         condition: service_completed_successfully
+      mongot:
+        condition: service_healthy
     environment:
       CONNECT_URL: http://connect:8083
       MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0&authSource=admin
@@ -240,6 +284,8 @@ services:
     depends_on:
       mongo-init:
         condition: service_completed_successfully
+      mongot:
+        condition: service_healthy
     environment:
       MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0&authSource=admin
       PROJECTOR_BATCH_MS: "200"
@@ -315,3 +361,4 @@ volumes:
   mongo1-data:
   mongo2-data:
   mongo3-data:
+  mongot-data:

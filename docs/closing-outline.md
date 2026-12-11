@@ -34,5 +34,6 @@ Use this if the room wants slides after the live demo. The in-app screen is *The
 
 ## 5. What this laptop gave up
 
-- Atlas Search and the Thai analyzer. Name search is a regex over the stored name. Atlas Local cannot run as the multi-node set the failure drill needs.
+- Sharding. The fourth node spreads reads across a replica set. It does not split the collection. That remains the Atlas story.
+- A managed Search deployment. This laptop runs community `mongot` beside the replica set, including the Thai analyzer. Atlas still runs Search for you when you do not want to operate `mongot`.
 - Numbers are the shape of the work on synthetic data, not a benchmark.

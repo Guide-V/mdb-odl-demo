@@ -17,6 +17,7 @@ import {
   oracleConnectString, updateAssetSql, zipTreeSql,
 } from "./legacysql.js";
 import { ODL_DB, RAW_DB } from "./tables.js";
+import { nameSearchPipeline } from "./search.js";
 
 const uri = process.env.MONGODB_URI
   || "mongodb://admin:admin@127.0.0.1:27017/?directConnection=true&authSource=admin";
@@ -102,18 +103,8 @@ function summary(doc) {
 }
 
 async function searchCustomers(q) {
-  try {
-    const docs = await customer360.aggregate([
-      { $search: { index: "customer360_name_th", text: { query: q, path: "name" } } },
-      { $limit: 8 },
-    ]).toArray();
-    if (docs.length > 0) return { source: "search", customers: docs.map(summary) };
-  } catch (error) {
-    log(`search fallback: ${error.message}`);
-  }
-  const safe = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const docs = await customer360.find({ name: new RegExp(safe) }).limit(8).toArray();
-  return { source: "regex-fallback", customers: docs.map(summary) };
+  const docs = await customer360.aggregate(nameSearchPipeline(q)).toArray();
+  return { source: "search", customers: docs.map(summary) };
 }
 
 async function createAccount(body) {

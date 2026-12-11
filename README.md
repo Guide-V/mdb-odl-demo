@@ -7,9 +7,9 @@ A laptop demo of how MongoDB runs **alongside** a telco's legacy Oracle CRM esta
 | **1 · Read-only ODL** | Every change in the legacy CustomerProfileDB tables streams through Debezium → Kafka → MongoDB and becomes one Customer 360 document. Call-centre lookups by mobile, national ID or account number are a single indexed read, side by side with the legacy 8-join Oracle query. | System of record, unchanged |
 | **2 · Read-write ODL** | The modernised **Create Customer Account v3** endpoint (legacy route and error contract, as converted by AMP) commits to MongoDB first. A transactional outbox writes the same rows back into Oracle CPDB. Debezium then captures them, which closes the loop. Writes keep working while Oracle is down. | Still updated, asynchronously |
 
-Everything runs in Docker Compose: Oracle AI Database 26ai Free (`container-registry.oracle.com/database/free:latest`, Release 23.26.4.0.0), Kafka (KRaft), Kafka Connect (Debezium + MongoDB connector), a 3-node MongoDB 8.0 community replica set (a fourth node is added live), and a small Node.js ODL service with a web UI.
+Everything runs in Docker Compose: Oracle AI Database 26ai Free (`container-registry.oracle.com/database/free:latest`, Release 23.26.4.0.0), Kafka (KRaft), Kafka Connect (Debezium + MongoDB connector), a 3-node MongoDB 8.3 community replica set (a fourth node is added live) with community `mongot` for Search, and a small Node.js ODL service with a web UI.
 
-Atlas Local cannot run as a multi-node replica set, so this demo does not use it. What that gives up is Atlas Search and the Thai analyzer. Name search is a regex over the stored name. Sharding is not running here either. Widening the replica set spreads reads. Splitting the data is the Atlas story, and the screen says so.
+Name search is MongoDB Search on that `mongot`, with the `lucene.thai` analyzer. Sharding is not running here. Widening the replica set spreads reads. Splitting the data is still the Atlas story, and the screen says so.
 
 > **Data:** fully synthetic. Tables model a generic legacy customer-profile database (accounts, addresses, account–address links, zipcodes, billing profiles, asset instances), trimmed to the columns the demo uses. No customer data is included.
 
@@ -109,7 +109,7 @@ The click-by-click presenter script is `docs/demo-script.md` (pain, proof, path,
 
 | Area | Demo | Production direction |
 |---|---|---|
-| MongoDB | 3-node community replica set in Docker, plus a fourth node added live. No Atlas Search | Enterprise Advanced on the customer's private cloud (Kubernetes operator on OpenShift) or Atlas, with Search and, when the data must split, sharding |
+| MongoDB | 3-node MongoDB 8.3 community replica set, plus a fourth node added live, and one `mongot` (`mongodb/mongodb-community-search`) for Search with `lucene.thai` | Enterprise Advanced or Atlas when you want sharding, global clusters, or a managed Search deployment |
 | Kafka | Single KRaft broker + Kafka Connect | The customer's existing Kafka platform; RF=3; schema registry (Avro/Protobuf) |
 | CDC | Debezium LogMiner, `online_catalog` strategy | Debezium LogMiner/XStream, or Oracle GoldenGate if already licensed; size redo/archive log retention for snapshot and catch-up |
 | Projection | Node.js change-stream worker | The same pattern, or Atlas Stream Processing / Kafka Streams; add DLQ, metrics and alerts |
@@ -155,4 +155,4 @@ Unit tests (no Docker needed): `cd odl && npm install && npm test`. They cover t
 * **Customer 360 count stuck at 0**: in Kafka UI, check that the topics `telco.CPDB.*` have messages. Then check `docker compose logs projector`.
 * **Oracle won't start on Apple Silicon**: `container-registry.oracle.com/database/free:latest` (override with `ORACLE_IMAGE`) is the official multi-arch Oracle AI Database 26ai Free image. Pull the native arm64 build (`docker pull --platform linux/arm64 "$ORACLE_IMAGE"`) and leave Rosetta emulation off. The listener is `localhost:1521`, the PDB service is `FREEPDB1`, and the CDB service is `FREE`. Init scripts are mounted at `/opt/oracle/scripts/setup` (from-scratch create) and `/opt/oracle/scripts/startup`. This image is prebuilt, so the first boot extracts the database and the startup hook enables LogMiner and loads the seed. After that the scripts no-op.
 * **Debezium and Oracle AI Database 26ai**: 26ai is the 23.26 release update (the version banner contains both `26ai` and `23.26`). Debezium 3.5 and later is runtime-compatible on LogMiner, including the JDBC metadata fix for the changed banner. Use Debezium 3.6 or newer and an Oracle JDBC driver from the 23.26 line. Do not capture 26ai-only types (BOOLEAN, vector, property graphs); this schema does not use them. XStream is not the tested path on 26ai.
-* **Name search returns `regex-fallback`**: this replica set has no Atlas Search. A stored Thai name such as `สุภา` or `สมชาย` still matches. The Thai analyzer and relevance ranking are the Atlas Search feature this laptop gave up so the failure drill could kill a real primary.
+* **Name search fails for a few seconds after Kill primary**: `mongot` follows the replica set. It should answer again within a few seconds of the new primary. The smoke test measures that gap. The index is `lucene.thai` on `customer360.name`.

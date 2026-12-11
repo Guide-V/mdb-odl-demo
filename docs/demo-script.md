@@ -116,7 +116,7 @@ Turn *Under the hood* on for the last minute if the architects stayed. Leave the
 
 | What you see | What to do |
 |---|---|
-| Name search says regex fallback | The Thai full-text index is still building, or this run is on the community replica set, which has no Atlas Search. สุภา still comes back. Say so. |
+| Name search is briefly empty after Kill primary | `mongot` is reconnecting to the new primary. Wait a few seconds and search again. The analyzer is still `lucene.thai`. |
 | Spike button says lite mode | The stack was started with `./scripts/demo.sh up --lite`. That skips the load generator so a 16 GB laptop can run the story without the promo-night processes. Restart without `--lite` for Act 2's peak night. |
 | Election takes longer than a few seconds | That is the real election. Read the timer. Do not apologise for it. |
 | Oracle restore sits on RETRYING | Oracle's listener is still opening. Leave the counter on screen. Lost stays 0. |

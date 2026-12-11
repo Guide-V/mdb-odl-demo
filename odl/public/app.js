@@ -68,8 +68,8 @@ async function loadSamples() {
 async function search(query) {
   const result = await getJson(`/api/search?q=${encodeURIComponent(query)}`);
   $("search-source").textContent = result.source === "search"
-    ? "Atlas Search · lucene.thai"
-    : "Name match. This replica set has no Atlas Search, so there is no Thai analyzer.";
+    ? "MongoDB Search · lucene.thai"
+    : result.source;
   renderPeople($("search-results"), result.customers);
 }
 

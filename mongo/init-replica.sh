@@ -23,5 +23,11 @@ wait_host mongo3
 
 export MONGO_USER="$USER_NAME"
 export MONGO_PASSWORD="$PASS"
+if [ ! -s /secrets/mongot-password ]; then
+  echo "telco-odl: missing /secrets/mongot-password. Run ./scripts/demo.sh up so it can generate one." >&2
+  exit 1
+fi
+MONGOT_PASSWORD="$(tr -d '\n' < /secrets/mongot-password)"
+export MONGOT_PASSWORD
 mongosh --quiet --host 127.0.0.1 --file /init/init-rs.js
 echo "telco-odl: replica set init finished"

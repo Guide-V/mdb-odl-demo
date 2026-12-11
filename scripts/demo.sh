@@ -255,6 +255,28 @@ wait_snapshot() {
   return 1
 }
 
+ensure_mongot_password() {
+  local file="${ROOT}/mongo/secrets/mongot-password"
+  mkdir -p "${ROOT}/mongo/secrets"
+  if [ ! -s "${file}" ]; then
+    umask 077
+    head -c 24 /dev/urandom | base64 | tr -d '\n' > "${file}"
+    chmod 400 "${file}"
+    echo "Generated mongo/secrets/mongot-password (not committed)."
+  fi
+}
+
+# Pull only when the image is not already local, so a later offline `up` still works.
+ensure_cached_image() {
+  local image="$1"
+  if docker image inspect "${image}" >/dev/null 2>&1; then
+    echo "Image already cached: ${image}"
+    return 0
+  fi
+  echo "Pulling ${image} into the local cache."
+  docker pull "${image}"
+}
+
 cmd_up() {
   local lite=0
   local arg
@@ -262,6 +284,17 @@ cmd_up() {
     if [ "${arg}" = "--lite" ]; then lite=1; fi
   done
   if [ "${LITE:-0}" = "1" ]; then lite=1; fi
+  case "${MONGO_IMAGE:-}" in
+    ""|mongo:8.0|mongodb/mongodb-atlas-local*)
+      MONGO_IMAGE="mongodb/mongodb-community-server:8.3.18-ubuntu2204"
+      export MONGO_IMAGE
+      ;;
+  esac
+  MONGOT_IMAGE="${MONGOT_IMAGE:-mongodb/mongodb-community-search:1.79.1}"
+  export MONGOT_IMAGE
+  ensure_mongot_password
+  ensure_cached_image "${MONGO_IMAGE}"
+  ensure_cached_image "${MONGOT_IMAGE}"
   local -a args=(up -d --build)
   if [ "${lite}" = "1" ]; then
     echo "Lite mode: starting without the load generator."
