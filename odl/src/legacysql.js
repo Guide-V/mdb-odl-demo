@@ -105,6 +105,13 @@ SET status_cd = :status_cd,
     last_upd = SYSDATE
 WHERE row_id = :row_id`;
 
+export function oracleConnectString(base = process.env.ORACLE_CONNECT_STRING || "oracle:1521/FREEPDB1") {
+  if (String(base).startsWith("(")) return base;
+  const [hostPort, service = "FREEPDB1"] = String(base).split("/");
+  const [host, port = "1521"] = hostPort.split(":");
+  return `(DESCRIPTION=(CONNECT_TIMEOUT=3)(TRANSPORT_CONNECT_TIMEOUT=2)(ADDRESS=(PROTOCOL=TCP)(HOST=${host})(PORT=${port}))(CONNECT_DATA=(SERVICE_NAME=${service})))`;
+}
+
 export function bindsFor(row, columns) {
   const binds = {};
   for (const column of columns) binds[column.toLowerCase()] = row[column] ?? null;

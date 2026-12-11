@@ -84,9 +84,10 @@ curl -sf "$BASE/api/samples" | jq -e 'map(.accountId) | index("CA00000001") != n
 echo "ok: samples"
 
 search="$(curl -sf --get "$BASE/api/search" --data-urlencode "q=สมชาย")"
-[[ "$(jq -r '.source' <<<"$search")" == "search" ]] || fail "name search did not use Atlas Search"
+source="$(jq -r '.source' <<<"$search")"
+[[ "$source" == "search" || "$source" == "regex-fallback" ]] || fail "unexpected search source $source"
 [[ "$(jq -r '.customers | length' <<<"$search")" -ge 1 ]] || fail "สมชาย returned no customers"
-echo "ok: Atlas Search สมชาย"
+echo "ok: name search สมชาย via $source"
 
 read="$(curl -sf "$BASE/api/customer360?id=CA00000020")"
 [[ "$(jq -r '.customer.name' <<<"$read")" == "สุภา นาคินทร์" ]] || fail "unexpected customer name"
@@ -171,6 +172,36 @@ done
 jq -e --arg id "$account_id" '.oracleRows.account[0].ROW_ID == $id and .oracleRows.account[0].STATUS_CD == "Prospect"' "$WORK/timeline.json" >/dev/null \
   || fail "Oracle row missing for $account_id"
 echo "ok: outbox merged and CDC captured $account_id"
+
+echo "== peak night =="
+load="$(curl -sf "$BASE/api/load" || echo '{"enabled":false}')"
+if [[ "$(jq -r '.enabled // false' <<<"$load")" != "true" ]]; then
+  echo "ok: lite mode, load generator skipped"
+else
+  curl -sf -X POST -H "content-type: application/json" \
+    -d '{"running":true,"target":"oracle"}' "$BASE/api/load" >/dev/null
+  oracle_ops=0
+  for _ in $(seq 1 25); do
+    oracle_ops="$(curl -sf "$BASE/api/load" | jq -r '.latest.oracleOps // 0')"
+    [[ "${oracle_ops}" -gt 0 ]] && break
+    sleep 0.4
+  done
+  [[ "${oracle_ops}" -gt 0 ]] || fail "Oracle spike produced no reads"
+  curl -sf -X POST -H "content-type: application/json" \
+    -d '{"running":true,"target":"odl"}' "$BASE/api/load" >/dev/null
+  odl_ops=0
+  oracle_after=1
+  for _ in $(seq 1 25); do
+    read -r odl_ops oracle_after < <(curl -sf "$BASE/api/load" | jq -r '"\(.latest.odlOps // 0) \(.latest.oracleOps // 0)"')
+    [[ "${odl_ops}" -gt 0 && "${oracle_after}" -eq 0 ]] && break
+    sleep 0.4
+  done
+  [[ "${odl_ops}" -gt 0 ]] || fail "ODL spike produced no reads"
+  [[ "${oracle_after}" -eq 0 ]] || fail "Oracle was still serving ${oracle_after} reads/s after the switch"
+  curl -sf -X POST -H "content-type: application/json" \
+    -d '{"running":false,"target":"odl"}' "$BASE/api/load" >/dev/null
+  echo "ok: spike moved from Oracle (${oracle_ops}/s) to the ODL (${odl_ops}/s)"
+fi
 
 status="$(code_of POST /customer-account/v3/customer/accounts \
   "{\"activity\":\"Prospect\",\"idCardNum\":\"$NID\",\"firstName\":\"ควัน\",\"lastName\":\"ทดสอบ\",\"houseNo\":\"1/1\",\"zipcode\":\"10330\"}")"

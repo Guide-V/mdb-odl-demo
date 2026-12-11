@@ -207,11 +207,26 @@
       </div>
       <aside class="hood">
         <h2>Under the hood</h2>
-        <p>Oracle RAC can add capacity, and Data Guard can protect it. Both are real, and both are a project. This screen is the cheaper first move: the same customer lookup, aimed at the ODL, while CustomerProfileDB stays in place. The live spike is the next part of this demo.</p>
+        <p>The load generator runs the same customer lookup the legacy screen runs: the 8-join on Oracle, or one <code>find</code> on Customer 360. Oracle CPU comes from the container's own cgroup, where 100 is one full core. Switching the spike stops new Oracle reads. It does not stop the answers. RAC can absorb a spike like this. Standing it up is a project, not a Friday afternoon.</p>
       </aside>
-      <article class="sheet">
-        <h2>Peak night</h2>
-        <p>A promo goes out. Every app and every agent refreshes the same customer view at once. The live race — Oracle’s CPU against the ODL — sits on this screen once the load generator is running.</p>
+      <article class="sheet peak">
+        <header>
+          <h2>Promo night</h2>
+          <p class="hint" id="load-caption">Same customer lookup, aimed wherever you point it. Oracle RAC could absorb this too. It would not be ready by Friday.</p>
+        </header>
+        <div class="peak-actions">
+          <button type="button" id="btn-spike">Start the spike</button>
+          <button type="button" id="btn-target" class="ghost">Serve this spike from the ODL</button>
+        </div>
+        <div class="stats" id="load-stats">
+          <div><span id="stat-cpu">–</span><small>Oracle CPU</small></div>
+          <div><span id="stat-ora-ms">–</span><small>Oracle latency</small></div>
+          <div><span id="stat-ora-ops">–</span><small>Oracle reads / s</small></div>
+          <div><span id="stat-odl-ms">–</span><small>ODL latency</small></div>
+          <div><span id="stat-odl-ops">–</span><small>ODL reads / s</small></div>
+        </div>
+        <svg id="load-chart" viewBox="0 0 640 170" role="img" aria-label="Oracle CPU and read throughput"></svg>
+        <p class="legend"><i class="swatch cpu"></i> Oracle CPU, one core is 100 <i class="swatch ops"></i> Reads per second on the side serving the spike</p>
       </article>
     </section>
 
@@ -222,12 +237,49 @@
       </div>
       <aside class="hood">
         <h2>Under the hood</h2>
-        <p>Two drills. Stop the MongoDB primary and watch an election while reads continue. Stop Oracle and watch new accounts stay <code>RETRYING</code> in the outbox until CustomerProfileDB is back. The lost-order counter is the number of accepts that never landed in MongoDB or were dropped from the outbox. It is meant to stay at zero. The buttons arrive with the replica set.</p>
+        <p>Kill sends <code>SIGKILL</code> to the current primary container. The timer stops when a survivor's <code>hello</code> reports a different primary. <code>electionTimeoutMillis</code> is 4 seconds. Killing Oracle does not touch the Customer 360 read. New accounts stay in the outbox as <code>RETRYING</code> and <code>MERGE</code> when the listener is back. Lost counts an accepted order that is neither synced, pending, nor retrying.</p>
       </aside>
       <article class="sheet">
-        <h2>When things fail</h2>
-        <p>High availability is the other half of the pain. This screen will stop a MongoDB primary, and stop Oracle, without losing an order that was accepted.</p>
+        <header>
+          <h2>Orders</h2>
+          <p class="hint" id="orders-caption">Accepted is every order the ODL took. Lost should stay at zero through both drills.</p>
+        </header>
+        <div class="stats orders">
+          <div><span id="orders-accepted">0</span><small>Accepted</small></div>
+          <div><span id="orders-synced">0</span><small>Synced</small></div>
+          <div><span id="orders-lost">0</span><small>Lost</small></div>
+        </div>
       </article>
+      <div class="compare">
+        <article class="sheet">
+          <header>
+            <h2>MongoDB primary</h2>
+            <p class="hint" id="mongo-caption">Three nodes. One can disappear and the set still has a majority.</p>
+          </header>
+          <div class="peak-actions">
+            <button type="button" id="btn-kill-primary">Kill primary</button>
+            <button type="button" id="btn-restore-mongo" class="ghost">Restore MongoDB</button>
+          </div>
+          <div class="timer" aria-live="polite">
+            <span id="election-timer" class="timer-value idle">0.0s</span>
+            <span id="election-caption" class="hint">No election running.</span>
+          </div>
+          <p id="mongo-reads" class="odl-status"></p>
+        </article>
+        <article class="sheet">
+          <header>
+            <h2>Oracle CustomerProfileDB</h2>
+            <p class="hint" id="oracle-caption">The agent can still open สุภา. A new line waits in the outbox.</p>
+          </header>
+          <div class="peak-actions">
+            <button type="button" id="btn-kill-oracle">Kill Oracle</button>
+            <button type="button" id="btn-restore-oracle" class="ghost">Restore Oracle</button>
+          </div>
+          <p id="oracle-state" class="odl-status">Oracle is up.</p>
+          <p id="oracle-reads" class="hint"></p>
+          <p id="drill-customer" class="odl-status"></p>
+        </article>
+      </div>
     </section>
   </main>
   <script src="/app.js"></script>

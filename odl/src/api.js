@@ -4,15 +4,16 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
-import { MongoClient } from "mongodb";
 import oracledb from "oracledb";
+import { mongoClient } from "./mongo.js";
+import { createDrills } from "./drills.js";
 import { buildCustomer360, esimAddon, rowFromRaw } from "./model.js";
 import {
   ACCOUNT_SEQ_START, composeCreateRows, formatAccountNo, validateCreateAccount, RequestError,
 } from "./validate.js";
 import {
   accountTreeSql, addressTreeSql, assetTreeSql, billTreeSql, legacyJoinSql, linkTreeSql,
-  updateAssetSql, zipTreeSql,
+  oracleConnectString, updateAssetSql, zipTreeSql,
 } from "./legacysql.js";
 import { ODL_DB, RAW_DB } from "./tables.js";
 
@@ -21,7 +22,7 @@ const uri = process.env.MONGODB_URI
 const port = Number(process.env.PORT || 3000);
 const publicDir = process.env.PUBLIC_DIR || new URL("../public/", import.meta.url).pathname;
 
-const client = new MongoClient(uri);
+const client = mongoClient(uri);
 await client.connect();
 const raw = client.db(RAW_DB);
 const odl = client.db(ODL_DB);
@@ -53,7 +54,7 @@ async function withOracle(fn) {
   const connection = await oracledb.getConnection({
     user: "CPDB",
     password: process.env.CPDB_PASSWORD || "Cpdb26ai",
-    connectString: process.env.ORACLE_CONNECT_STRING || "oracle:1521/FREEPDB1",
+    connectString: oracleConnectString(),
   });
   try {
     return await fn(connection);
@@ -323,11 +324,56 @@ async function serveStatic(res, urlPath) {
 
 await odl.createCollection("outbox").catch(() => {});
 await odl.createCollection("counters").catch(() => {});
+const highest = await customer360.find(
+  { accountNo: { $type: "string" } },
+  { projection: { accountNo: 1 } },
+).sort({ accountNo: -1 }).limit(1).next();
+let accountFloor = ACCOUNT_SEQ_START - 1;
+const highestSeq = Number(String(highest?.accountNo || "").slice(-11));
+if (Number.isFinite(highestSeq) && highestSeq > accountFloor) accountFloor = highestSeq;
 await counters.updateOne(
   { _id: "accountNum" },
-  { $setOnInsert: { seq: ACCOUNT_SEQ_START - 1 } },
+  { $max: { seq: accountFloor } },
   { upsert: true },
 );
+
+const drills = createDrills({
+  client,
+  probeUri: uri,
+  outbox,
+  oraclePing: async () => {
+    try {
+      await withOracle(async (connection) => {
+        await connection.execute("SELECT 1 FROM dual");
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+});
+
+async function proxyLoad(req, res) {
+  const base = process.env.LOADGEN_URL || "";
+  if (!base) {
+    send(res, 200, { enabled: false, mode: "lite", message: "Lite mode skips the load generator." });
+    return;
+  }
+  try {
+    const init = { method: req.method, headers: { "content-type": "application/json" } };
+    if (req.method !== "GET") init.body = JSON.stringify(await readJson(req));
+    const response = await fetch(`${base}${req.method === "GET" ? "/stats" : "/control"}`, init);
+    const body = await response.json();
+    send(res, response.status, body);
+  } catch (error) {
+    send(res, 200, {
+      enabled: false,
+      mode: "lite",
+      message: "The load generator is not running. Start without --lite to show peak night.",
+      detail: error.message,
+    });
+  }
+}
 
 const server = createServer(async (req, res) => {
   try {
@@ -413,6 +459,30 @@ const server = createServer(async (req, res) => {
       send(res, 200, await timeline(url.searchParams.get("accountId")));
       return;
     }
+    if (req.method === "GET" && url.pathname === "/api/drills") {
+      send(res, 200, await drills.statusView());
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/drills/kill-primary") {
+      send(res, 200, await drills.killPrimary());
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/drills/restore-mongo") {
+      send(res, 200, await drills.restoreMongo());
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/drills/kill-oracle") {
+      send(res, 200, await drills.killOracle());
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/drills/restore-oracle") {
+      send(res, 200, await drills.restoreOracle());
+      return;
+    }
+    if ((req.method === "GET" || req.method === "POST") && url.pathname === "/api/load") {
+      await proxyLoad(req, res);
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/api/oracle/asset-status") {
       send(res, 200, await updateAsset(await readJson(req)));
       return;
@@ -423,6 +493,10 @@ const server = createServer(async (req, res) => {
     }
     send(res, 404, { message: "Not found" });
   } catch (error) {
+    if (error?.status === 409) {
+      send(res, 409, { message: error.message });
+      return;
+    }
     if (error instanceof RequestError || error?.body?.errorDetails) {
       send(res, error.status || 422, error.body);
       return;

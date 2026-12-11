@@ -1,8 +1,8 @@
 // Rebuilds telco_odl.customer360 from telco_raw change streams.
 // A cold start (no resume token) rebuilds every customer, then follows the stream.
 
-import { MongoClient } from "mongodb";
 import { buildCustomer360, rowFromRaw, withExtensions } from "./model.js";
+import { mongoClient } from "./mongo.js";
 import { ODL_DB, RAW_DB, RAW_TABLES } from "./tables.js";
 import { ensureCustomer360 } from "./init.js";
 
@@ -130,53 +130,68 @@ async function applyBatch(raw, odl, changes) {
 }
 
 async function main() {
-  const client = new MongoClient(uri);
+  const client = mongoClient(uri);
   await client.connect();
   const raw = client.db(RAW_DB);
   const odl = client.db(ODL_DB);
   await ensureCustomer360(odl, raw);
   const state = odl.collection("projector_state");
-  const saved = await state.findOne({ _id: "main" });
-  const watchOptions = { fullDocument: "updateLookup", fullDocumentBeforeChange: "whenAvailable" };
-  if (saved?.token) watchOptions.resumeAfter = saved.token;
-  const stream = raw.watch(
-    [{ $match: { "ns.coll": { $in: RAW_TABLES } } }],
-    watchOptions,
-  );
-  if (!saved?.token) {
-    log("cold start, rebuilding customer360");
-    await fullRebuild(raw, odl);
-  } else {
-    log("resuming customer360 from the saved change-stream token");
-  }
-
-  const pending = [];
-  let closed = false;
-  const reader = (async () => {
+  while (true) {
+    const saved = await state.findOne({ _id: "main" });
+    const watchOptions = { fullDocument: "updateLookup", fullDocumentBeforeChange: "whenAvailable" };
+    if (saved?.token) watchOptions.resumeAfter = saved.token;
+    let stream;
     try {
-      for await (const change of stream) pending.push(change);
+      stream = raw.watch(
+        [{ $match: { "ns.coll": { $in: RAW_TABLES } } }],
+        watchOptions,
+      );
     } catch (error) {
-      closed = true;
-      log(`change stream ended: ${error.message}`);
-    }
-  })();
-  reader.catch((error) => log(`change stream reader failed: ${error.message}`));
-
-  while (!closed) {
-    await sleep(batchMs);
-    if (pending.length === 0) continue;
-    const batch = pending.splice(0, pending.length);
-    try {
-      await applyBatch(raw, odl, batch);
-      const token = batch[batch.length - 1]?._id;
-      if (token) {
-        await state.updateOne({ _id: "main" }, { $set: { token, updatedAt: new Date() } }, { upsert: true });
-      }
-    } catch (error) {
-      log(`batch failed: ${error.stack || error.message}`);
-      pending.unshift(...batch);
+      log(`change stream open failed: ${error.message}`);
       await sleep(1000);
+      continue;
     }
+    // Open the stream first so events during the rebuild are not lost.
+    // A reconnect with no token rebuilds again: the new stream only sees
+    // what happens next, and the rebuild covers everything already landed.
+    if (!saved?.token) {
+      log("no resume token, rebuilding customer360");
+      await fullRebuild(raw, odl);
+    } else {
+      log("resuming customer360 from the saved change-stream token");
+    }
+
+    const pending = [];
+    let closed = false;
+    const reader = (async () => {
+      try {
+        for await (const change of stream) pending.push(change);
+      } catch (error) {
+        closed = true;
+        log(`change stream ended: ${error.message}`);
+      }
+    })();
+    reader.catch((error) => log(`change stream reader failed: ${error.message}`));
+
+    while (!closed) {
+      await sleep(batchMs);
+      if (pending.length === 0) continue;
+      const batch = pending.splice(0, pending.length);
+      try {
+        await applyBatch(raw, odl, batch);
+        const token = batch[batch.length - 1]?._id;
+        if (token) {
+          await state.updateOne({ _id: "main" }, { $set: { token, updatedAt: new Date() } }, { upsert: true });
+        }
+      } catch (error) {
+        log(`batch failed: ${error.stack || error.message}`);
+        pending.unshift(...batch);
+        await sleep(1000);
+      }
+    }
+    await stream.close().catch(() => {});
+    log("reconnecting the change stream");
+    await sleep(500);
   }
 }
 

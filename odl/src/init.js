@@ -168,9 +168,8 @@ export async function ensureCustomer360(odl, raw) {
     log("created Atlas Search index customer360_name_th");
   } catch (error) {
     const message = String(error.message || error);
-    if (!/already exists|IndexAlreadyExists|equivalent index/i.test(message)) {
-      log(`search index not created yet: ${message}`);
-    }
+    if (/already exists|IndexAlreadyExists|equivalent index/i.test(message)) return;
+    log(`name search will use a regex. Atlas Search is not on this MongoDB: ${message}`);
   }
 }
 
