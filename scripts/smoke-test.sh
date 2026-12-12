@@ -139,6 +139,10 @@ require_plan() {
   fail "Thai plan search did not return a plan: ${body}"
 }
 require_plan
+curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
+[[ "$(jq -r '.edges.search.lit' "$WORK/arch.json")" == "true" ]] || fail "architecture did not light mongot after Thai search"
+[[ "$(jq -r '.oracle.role' "$WORK/arch.json")" == "system of record" ]] || fail "architecture oracle role"
+echo "ok: architecture lit mongot for แพ็กเกจ"
 
 agent="$(curl -sf "$BASE/api/agent/customer?id=CA00000020")"
 [[ "$(jq -r '.care.name' <<<"$agent")" == "$(jq -r '.care.name' <<<"$home")" ]] || fail "agent and app disagree on the name"
@@ -282,6 +286,13 @@ curl -sf -X POST "$BASE/api/drills/restore-mongo" >/dev/null || fail "restore mo
 lost="$(curl -sf "$BASE/api/drills" | jq -r '.orders.lost')"
 [[ "$lost" == "0" ]] || fail "lost $lost after the primary drill"
 echo "ok: primary election ${election}ms, lost ${lost}"
+curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
+[[ "$(jq -r '.mongo.electionMs' "$WORK/arch.json")" == "$election" ]] || fail "architecture election was $(jq -r '.mongo.electionMs' "$WORK/arch.json")"
+primary="$(jq -r '.mongo.primary' "$WORK/arch.json")"
+[[ "$primary" == mongo* ]] || fail "architecture primary '$primary'"
+jq -e --arg id "$primary" '.members[] | select(.id == $id and .primary == true)' "$WORK/arch.json" >/dev/null \
+  || fail "architecture primary marker missing"
+echo "ok: architecture primary $primary after election ${election}ms"
 require_search "สุภา" "สุภา" "search after primary election"
 
 curl -sf -X POST "$BASE/api/drills/kill-oracle" >/dev/null || fail "kill oracle failed"
@@ -322,6 +333,12 @@ curl -sf "$BASE/api/drills" >"$WORK/drill.json"
 [[ "$(jq -r '.orders.lost' "$WORK/drill.json")" == "0" ]] || fail "lost an order while Oracle was down"
 [[ "$(jq -r '.orders.retrying' "$WORK/drill.json")" -ge 1 ]] || fail "outage order was not RETRYING"
 echo "ok: Oracle down, $queued queued, $purchase_id activating, lost 0"
+curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
+[[ "$(jq -r '.oracle.phase' "$WORK/arch.json")" == "down" ]] || fail "architecture still says Oracle is $(jq -r '.oracle.phase' "$WORK/arch.json")"
+[[ "$(jq -r '.edges.writeback.tone' "$WORK/arch.json")" == "waiting" ]] || fail "architecture write-back was not waiting"
+[[ "$(jq -r '.edges.writeback.retrying' "$WORK/arch.json")" -ge 1 ]] || fail "architecture did not count RETRYING"
+[[ "$(jq -r '.orders.lost' "$WORK/arch.json")" == "0" ]] || fail "architecture lost $(jq -r '.orders.lost' "$WORK/arch.json")"
+echo "ok: architecture shows Oracle down, write-back waiting, lost 0"
 curl -sf -X POST "$BASE/api/drills/restore-oracle" >/dev/null || fail "restore oracle failed"
 drained=""
 for _ in $(seq 1 40); do
@@ -347,12 +364,30 @@ done
 [[ -n "$active" ]] || fail "add-on $purchase_id did not become active: $(cat "$WORK/home.json")"
 [[ "$(curl -sf "$BASE/api/drills" | jq -r '.orders.lost')" == "0" ]] || fail "lost an order after restore"
 echo "ok: Oracle restored, $queued synced, $purchase_id active, lost 0"
+drained_arch=""
+for _ in $(seq 1 20); do
+  curl -sf "$BASE/api/architecture" >"$WORK/arch.json" || true
+  if [[ "$(jq -r '.oracle.phase' "$WORK/arch.json")" == "up" \
+    && "$(jq -r '.edges.writeback.tone' "$WORK/arch.json")" == "synced" \
+    && "$(jq -r '.edges.writeback.retrying' "$WORK/arch.json")" == "0" \
+    && "$(jq -r '.orders.lost' "$WORK/arch.json")" == "0" ]]; then
+    drained_arch=yes
+    break
+  fi
+  sleep 1
+done
+[[ -n "$drained_arch" ]] || fail "architecture did not drain: $(cat "$WORK/arch.json")"
+echo "ok: architecture write-back drained, lost 0"
 
 echo "== add a node =="
 curl -sf -X POST "$BASE/api/scale/node" >"$WORK/scale.json" || fail "add node failed $(cat "$WORK/scale.json" 2>/dev/null)"
 [[ "$(jq -r '.state' "$WORK/scale.json")" == "SECONDARY" || "$(jq -r '.state' "$WORK/scale.json")" == "PRIMARY" ]] \
   || fail "mongo4 is $(jq -r '.state' "$WORK/scale.json")"
 echo "ok: $(jq -r '.host' "$WORK/scale.json") joined as $(jq -r '.state' "$WORK/scale.json")"
+curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
+jq -e '.members[] | select(.id == "mongo4" and (.state == "SECONDARY" or .state == "PRIMARY"))' "$WORK/arch.json" >/dev/null \
+  || fail "architecture mongo4 is $(jq -c '.members' "$WORK/arch.json")"
+echo "ok: architecture shows mongo4 in the set"
 require_search "สมชาย" "สมชาย" "search after the fourth node joined"
 
 echo "== offline =="
