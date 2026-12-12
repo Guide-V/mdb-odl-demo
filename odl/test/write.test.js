@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildCustomer360 } from "../src/model.js";
 import {
-  ACCOUNT_COLUMNS, ADDRESS_COLUMNS, LINK_COLUMNS,
-  mergeAccountSql, mergeAddressSql, mergeLinkSql,
+  ACCOUNT_COLUMNS, ADDRESS_COLUMNS, ASSET_COLUMNS, LINK_COLUMNS,
+  mergeAccountSql, mergeAddressSql, mergeAssetSql, mergeLinkSql,
 } from "../src/legacysql.js";
 import {
   ACCOUNT_SEQ_START, composeCreateRows, formatAccountNo, isValidThaiId,
@@ -94,6 +94,7 @@ test("MERGE statements list the same columns as the write schema", () => {
     [ADDRESS_COLUMNS, mergeAddressSql],
     [ACCOUNT_COLUMNS, mergeAccountSql],
     [LINK_COLUMNS, mergeLinkSql],
+    [ASSET_COLUMNS, mergeAssetSql],
   ];
   for (const [columns, sql] of pairs) {
     for (const column of columns) {

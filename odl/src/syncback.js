@@ -4,8 +4,9 @@
 import oracledb from "oracledb";
 import { mongoClient } from "./mongo.js";
 import {
-  ACCOUNT_COLUMNS, ADDRESS_COLUMNS, LINK_COLUMNS,
-  bindsFor, mergeAccountSql, mergeAddressSql, mergeLinkSql, oracleConnectString,
+  ACCOUNT_COLUMNS, ADDRESS_COLUMNS, ASSET_COLUMNS, LINK_COLUMNS,
+  bindsFor, mergeAccountSql, mergeAddressSql, mergeAssetSql, mergeLinkSql,
+  oracleConnectString, touchAssetSql,
 } from "./legacysql.js";
 import { ODL_DB } from "./tables.js";
 
@@ -37,6 +38,23 @@ async function mergeAll(connection, rows) {
   await connection.commit();
 }
 
+async function mergePurchase(connection, payload) {
+  const asset = payload.rows?.CP_ASSET_INSTANCE?.[0];
+  if (asset) {
+    await connection.execute(mergeAssetSql, bindsFor(asset, ASSET_COLUMNS), { autoCommit: false });
+    await connection.commit();
+    return;
+  }
+  if (!payload.touchAssetId) throw new Error("purchase payload has nothing to sync");
+  const result = await connection.execute(
+    touchAssetSql,
+    { row_id: payload.touchAssetId },
+    { autoCommit: false },
+  );
+  if (!result.rowsAffected) throw new Error(`purchase did not match Oracle line ${payload.touchAssetId}`);
+  await connection.commit();
+}
+
 async function openOracle() {
   return oracledb.getConnection({
     user: "CPDB",
@@ -48,7 +66,9 @@ async function openOracle() {
 async function main() {
   const client = mongoClient(uri, { maxPoolSize: 5 });
   await client.connect();
-  const outbox = client.db(ODL_DB).collection("outbox");
+  const db = client.db(ODL_DB);
+  const outbox = db.collection("outbox");
+  const customer360 = db.collection("customer360");
   log("sync-back started");
   while (true) {
     let claimed;
@@ -77,11 +97,18 @@ async function main() {
     let connection;
     try {
       connection = await openOracle();
-      await mergeAll(connection, claimed.payload.rows);
+      if (claimed.payload?.kind === "purchase") await mergePurchase(connection, claimed.payload);
+      else await mergeAll(connection, claimed.payload.rows);
       await outbox.updateOne(
         { _id: claimed._id },
         { $set: { status: "DONE", leaseUntil: null, doneAt: new Date(), lastError: null } },
       );
+      if (claimed.payload?.kind === "purchase" && claimed.payload.orderId) {
+        await customer360.updateOne(
+          { _id: claimed.accountId, "extensions.orders.id": claimed.payload.orderId },
+          { $set: { "extensions.orders.$.status": "active", "extensions.orders.$.activatedAt": new Date() } },
+        );
+      }
       log(`merged ${claimed.accountNo} into Oracle`);
     } catch (error) {
       const delay = backoffMs(claimed.attempts || 1);
