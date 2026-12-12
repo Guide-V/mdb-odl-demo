@@ -18,18 +18,35 @@
     </div>
     <div class="top-actions">
       <button type="button" id="hood-toggle" class="ghost" aria-pressed="false">Under the hood</button>
+      <div class="layout" role="group" aria-label="Presenter layout">
+        <button type="button" data-layout="both" aria-pressed="true">Both</button>
+        <button type="button" data-layout="phone">Her phone</button>
+        <button type="button" data-layout="ops">Behind the phone</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="stage">
+    <section class="phone-pane" id="phone-pane" aria-label="Self-care app">
+      <div class="device">
+        <div class="device-screen" id="phone-screen"></div>
+      </div>
+    </section>
+    <section class="ops-pane" id="ops-pane">
+      <div class="ops-head">
+        <h2>What's happening behind her phone</h2>
+        <p>Oracle stays the system of record. This is the machinery สุภา never has to see.</p>
+      </div>
       <nav class="tabs" aria-label="Demo sections">
         <button type="button" id="tab-read" data-tab="read" aria-controls="panel-read">What the agent sees</button>
+        <button type="button" id="tab-agent" data-tab="agent" aria-controls="panel-agent">Call centre</button>
         <button type="button" id="tab-change" data-tab="change" aria-controls="panel-change">Changes everywhere in seconds</button>
         <button type="button" id="tab-write" data-tab="write" aria-controls="panel-write">Open a new line in one step</button>
         <button type="button" id="tab-peak" data-tab="peak" aria-controls="panel-peak">Peak night</button>
         <button type="button" id="tab-fail" data-tab="fail" aria-controls="panel-fail">When things fail</button>
         <button type="button" id="tab-path" data-tab="path" aria-controls="panel-path">The path from here</button>
       </nav>
-    </div>
-  </header>
-
-  <main>
+      <main>
     <section id="panel-read" class="panel" data-panel="read">
       <div class="why">
         <p><strong>Why an ODL</strong> The agent asks for one customer. The estate should not make them wait on six tables.</p>
@@ -88,10 +105,34 @@
           <div id="doc-card" class="card"></div>
           <div class="addon">
             <button type="button" id="btn-addon">Add eSIM / 5G add-on</button>
-            <p id="addon-note" class="hint">A new field on this document. No ALTER TABLE, no outage.</p>
+            <p id="addon-note" class="hint">A new field on this document. Her phone shows it as a tile. No app release, no ALTER TABLE.</p>
           </div>
         </article>
       </div>
+    </section>
+
+    <section id="panel-agent" class="panel" data-panel="agent" hidden>
+      <div class="why">
+        <p><strong>Why an ODL</strong> The agent and the app ask for one customer. They should not be two databases.</p>
+        <p><strong>Why MongoDB</strong> Thai name search and the screen both read the same Customer 360 document.</p>
+      </div>
+      <aside class="hood">
+        <h2>Under the hood</h2>
+        <p>The search box runs <code>$search</code> with <code>lucene.thai</code> on <code>customer360.name</code>. The card underneath is the same view the phone renders: plan, lines, bill, and any purchase still <code>RETRYING</code> in the outbox. Nothing here is a second copy.</p>
+      </aside>
+      <article class="sheet">
+        <header>
+          <h2>Call centre</h2>
+          <p class="hint" id="agent-caption">Look สุภา up. This card is her Customer 360 document, the one on the phone.</p>
+        </header>
+        <form id="agent-form" class="search-row">
+          <input id="agent-search" name="q" value="สุภา" autocomplete="off">
+          <button type="submit">Search</button>
+        </form>
+        <p id="agent-source" class="hint"></p>
+        <div id="agent-results" class="stack"></div>
+        <div id="agent-card" class="card"></div>
+      </article>
     </section>
 
     <section id="panel-change" class="panel" data-panel="change" hidden>
@@ -306,7 +347,10 @@
         <p>What you watched is one region: three MongoDB nodes, one Oracle database, elections measured in seconds. A second region is real work on both sides. Oracle already has Data Guard. MongoDB has a second replica set, or Atlas global clusters when the data itself must be partitioned by region. The ODL does not skip that conversation. It means you do not have to start there.</p>
       </article>
     </section>
-  </main>
+      </main>
+    </section>
+  </div>
+  <script src="/phone.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

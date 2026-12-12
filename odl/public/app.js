@@ -631,8 +631,101 @@ $("hood-toggle").addEventListener("click", () => {
   $("hood-toggle").textContent = on ? "Hide the machinery" : "Under the hood";
 });
 
+document.querySelectorAll("[data-layout]").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.body.classList.remove("layout-phone", "layout-ops");
+    if (button.dataset.layout === "phone") document.body.classList.add("layout-phone");
+    if (button.dataset.layout === "ops") document.body.classList.add("layout-ops");
+    for (const other of document.querySelectorAll("[data-layout]")) {
+      other.setAttribute("aria-pressed", other === button ? "true" : "false");
+    }
+  });
+});
+
+const agent = { accountId: "CA00000020", signature: "" };
+
+function renderAgent(payload) {
+  const care = payload.care || {};
+  const card = $("agent-card");
+  const bits = [
+    ["Name", care.name],
+    ["Account", care.accountNo],
+    ["Plan", care.plan?.name],
+    ["Bill due", care.bill ? `${care.bill.amountThb} THB · ${care.bill.dueDate}` : ""],
+    ["Balance", care.balanceThb != null ? `${care.balanceThb} THB` : ""],
+    ["Read", `${payload.ms ?? "–"} ms from Customer 360`],
+  ];
+  card.replaceChildren();
+  for (const [label, value] of bits) {
+    const row = el("div");
+    row.className = "kv";
+    row.append(el("span", label), el("strong", value || ""));
+    card.append(row);
+  }
+  for (const line of care.lines || []) {
+    card.append(el("p", `${line.msisdn} · ${line.productName} · ${line.status}`));
+  }
+  for (const order of care.orders || []) {
+    const row = el("p", `${order.nameEn} · ${order.status}`);
+    row.dataset.order = order.id;
+    row.dataset.status = order.status;
+    if (order.status === "activating") row.className = "fresh";
+    card.append(row);
+  }
+  if (care.esim) {
+    const block = el("section");
+    block.className = "fresh";
+    block.dataset.tile = "esim";
+    block.append(el("h3", care.esim.productName));
+    block.append(el("p", `${care.esim.status} · ${care.esim.iccid}`));
+    card.append(block);
+  }
+  $("agent-caption").textContent = `${care.name || "Customer"} · same Customer 360 document as the phone.`;
+}
+
+async function refreshAgent() {
+  if (!agent.accountId) return;
+  try {
+    const payload = await getJson(`/api/agent/customer?id=${encodeURIComponent(agent.accountId)}`);
+    const signature = JSON.stringify(payload.care);
+    if (signature === agent.signature) return;
+    agent.signature = signature;
+    renderAgent(payload);
+  } catch (error) {
+    $("agent-caption").textContent = error.message;
+  }
+}
+
+async function agentSearch(query) {
+  const result = await getJson(`/api/agent/search?q=${encodeURIComponent(query)}`);
+  $("agent-source").textContent = result.source === "search"
+    ? "MongoDB Search · lucene.thai"
+    : result.source;
+  const node = $("agent-results");
+  node.replaceChildren(...(result.customers || []).map((person) => {
+    const button = el("button");
+    button.type = "button";
+    if (person.accountId === agent.accountId) button.setAttribute("aria-current", "true");
+    button.append(el("strong", person.name || person.accountId));
+    button.append(el("small", person.accountNo || ""));
+    button.addEventListener("click", () => {
+      agent.accountId = person.accountId;
+      agent.signature = "";
+      refreshAgent();
+    });
+    return button;
+  }));
+}
+
+$("agent-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  agentSearch($("agent-search").value.trim());
+});
+
+setInterval(refreshAgent, 1000);
+
 showTab("read");
 freshId();
-loadSamples().then(() => search("สุภา")).catch((error) => {
+loadSamples().then(() => Promise.all([search("สุภา"), agentSearch("สุภา")])).catch((error) => {
   $("search-source").textContent = error.message;
 });

@@ -19,6 +19,11 @@ export const LINK_COLUMNS = [
   "CREATED", "LAST_UPD",
 ];
 
+export const ASSET_COLUMNS = [
+  "ROW_ID", "SERVICE_ACCOUNT_ID", "ASSET_NUM", "MSISDN", "STATUS_CD",
+  "PRODUCT_NAME", "MODIFICATION_NUM", "CREATED", "LAST_UPD",
+];
+
 function mergeSql(table, columns, key) {
   const select = columns.map((column) => `:${column.toLowerCase()} AS ${column.toLowerCase()}`).join(", ");
   const update = columns
@@ -37,6 +42,12 @@ WHEN NOT MATCHED THEN INSERT (${insertCols}) VALUES (${insertVals})`;
 export const mergeAddressSql = mergeSql("CP_ADDRESS", ADDRESS_COLUMNS, "ROW_ID");
 export const mergeAccountSql = mergeSql("CP_ACCOUNT", ACCOUNT_COLUMNS, "ROW_ID");
 export const mergeLinkSql = mergeSql("CP_ACCNT_ADDR", LINK_COLUMNS, "ROW_ID");
+export const mergeAssetSql = mergeSql("CP_ASSET_INSTANCE", ASSET_COLUMNS, "ROW_ID");
+
+export const touchAssetSql = `UPDATE cp_asset_instance
+SET modification_num = modification_num + 1,
+    last_upd = SYSDATE
+WHERE row_id = :row_id`;
 
 export const legacyJoinSql = `SELECT
   ca.row_id AS ca_id, ca.account_num AS ca_num, ca.name AS ca_name, ca.national_id,

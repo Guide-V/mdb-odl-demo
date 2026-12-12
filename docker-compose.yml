@@ -166,9 +166,11 @@ services:
       - mongo1-data:/data/db
       - mongo-key:/keyfile:ro
       - ./mongo/mongod.conf:/etc/mongod.conf:ro
-    mem_limit: 512m
+    # 768 MB leaves room for one mongosh beside mongod. The health check is a
+    # TCP probe so it does not start a second mongosh every few seconds.
+    mem_limit: 768m
     healthcheck:
-      test: ["CMD-SHELL", "mongosh --quiet --eval 'quit(db.hello().ok ? 0 : 1)'"]
+      test: ["CMD-SHELL", "bash -c 'echo >/dev/tcp/127.0.0.1/27017'"]
       interval: 5s
       timeout: 5s
       retries: 40
@@ -187,9 +189,9 @@ services:
       - mongo2-data:/data/db
       - mongo-key:/keyfile:ro
       - ./mongo/mongod.conf:/etc/mongod.conf:ro
-    mem_limit: 512m
+    mem_limit: 768m
     healthcheck:
-      test: ["CMD-SHELL", "mongosh --quiet --eval 'quit(db.hello().ok ? 0 : 1)'"]
+      test: ["CMD-SHELL", "bash -c 'echo >/dev/tcp/127.0.0.1/27017'"]
       interval: 5s
       timeout: 5s
       retries: 40
@@ -208,9 +210,9 @@ services:
       - mongo3-data:/data/db
       - mongo-key:/keyfile:ro
       - ./mongo/mongod.conf:/etc/mongod.conf:ro
-    mem_limit: 512m
+    mem_limit: 768m
     healthcheck:
-      test: ["CMD-SHELL", "mongosh --quiet --eval 'quit(db.hello().ok ? 0 : 1)'"]
+      test: ["CMD-SHELL", "bash -c 'echo >/dev/tcp/127.0.0.1/27017'"]
       interval: 5s
       timeout: 5s
       retries: 40

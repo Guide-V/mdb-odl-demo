@@ -1,6 +1,10 @@
 # Telco · Operational Data Layer demo (Oracle CustomerProfileDB + MongoDB)
 
-A laptop demo of how MongoDB runs **alongside** a telco's legacy Oracle CRM estate as an Operational Data Layer (ODL), in two stages:
+A laptop demo of how MongoDB runs **alongside** a telco's legacy Oracle CRM estate as an Operational Data Layer (ODL). The room watches one customer, **สุภา นาคินทร์**, use a self-care app while Oracle has a bad night. The phone is the left half of the screen. The right half is the machinery, titled "What's happening behind her phone".
+
+The app is **โคม**, an invented brand. It is Thai by default, with an English toggle. Home, bill, add-ons, top-up, and plan search all read her Customer 360 document (plan search uses a small catalog collection and `lucene.thai`). A purchase commits to that document and the outbox together, then sync-back merges it into CustomerProfileDB. The call-centre tab looks her up with the same Thai search and shows the same document, live.
+
+Two stages sit behind that screen:
 
 | Stage | What the customer sees | Oracle's role |
 |---|---|---|
@@ -33,7 +37,8 @@ Name search is MongoDB Search on that `mongot`, with the `lucene.thai` analyzer.
 ```
 
 * **Landing zone (`telco_raw`)** – one collection per CustomerProfileDB table, kept 1:1 with Oracle by the MongoDB Kafka sink (`RdbmsHandler` applies Debezium inserts, updates and deletes).
-* **Curated ODL (`telco_odl.customer360`)** – one document per Customer Account. It embeds the address and zipcode, the billing accounts with their billing profile and address, the service accounts, and every subscription (asset instance). Indexed on mobile numbers, national ID, CA number and BA number. It also has a Thai-analyzer Atlas Search index for name search.
+* **Curated ODL (`telco_odl.customer360`)** – one document per Customer Account. It embeds the address and zipcode, the billing accounts with their billing profile and address, the service accounts, and every subscription (asset instance). Indexed on mobile numbers, national ID, CA number and BA number. It also has a Thai-analyzer search index for name search. Purchases and the eSIM field live under `extensions`, which the projector keeps when CDC rebuilds the document. The self-care home (plan, remaining data and minutes, bill, balance, lines) is derived from that document on read.
+* **Catalog (`telco_odl.catalog`)** – a handful of plans, add-ons, top-ups, and the promo. Search is `$search` with `lucene.thai`. No vector index and no external API.
 * **Projector** – batches change events (200 ms), resolves each one to its Customer Account (for example address → account-address link → account → CA), then rebuilds the affected documents with 7 bulk reads. It saves its resume token and does a full catch-up rebuild on a cold start.
 * **Write path** – validates the request with the legacy phase-1 and phase-2 rules (subset), then looks up the zipcode **from the ODL**. It allocates a legacy-format account number (`4 + YY + 11-digit seq`, from a counter starting at 90 000 000 000 so it cannot collide with the Oracle sequence). Finally, it writes `customer360` + `outbox` in one transaction.
 * **Sync-back** – claims outbox events with a lease and `MERGE`s `CP_ADDRESS`, `CP_ACCOUNT` and `CP_ACCNT_ADDR` (the legacy `createAccount` service write order) in one Oracle transaction. It retries with exponential backoff.
@@ -44,7 +49,7 @@ The **same** `buildCustomer360()` builds documents for both paths, so a customer
 
 ## Quick start
 
-**Prerequisites:** Docker Desktop (or Docker Engine + Compose v2) on a **16 GB RAM** laptop. Give Docker about 10 GB. The compose file sets a memory limit on every container (Oracle 4 GB, each MongoDB node 640 MB). ~12 GB free disk. `curl` and `jq` for the smoke test. Works on Intel/AMD and Apple Silicon (the images are multi-arch).
+**Prerequisites:** Docker Desktop (or Docker Engine + Compose v2) on a **16 GB RAM** laptop. Give Docker about 10 GB. The compose file sets a memory limit on every container (Oracle 4 GB, each MongoDB node 768 MB, so one `mongosh` can run beside `mongod`). ~12 GB free disk. `curl` and `jq` for the smoke test. Works on Intel/AMD and Apple Silicon (the images are multi-arch).
 
 ```bash
 cp .env.example .env          # optional: change SEED_ACCOUNTS (default 20 000 customers ≈ 180k Oracle rows)
@@ -53,7 +58,7 @@ cp .env.example .env          # optional: change SEED_ACCOUNTS (default 20 000 c
 ./scripts/smoke-test.sh       # both stages, both failure drills, a live fourth node, and an offline read
 ```
 
-* Demo UI → http://localhost:3000
+* Demo UI → http://localhost:3000 (สุภา's phone on the left, the machinery on the right; **Her phone** or **Behind the phone** fills the screen)
 * Kafka UI (topics, connectors, messages) → http://localhost:8080
 * MongoDB → `mongodb://admin:admin@localhost:27017/?authSource=admin` (Compass works against whichever node is published; that is `mongo1`)
 * Oracle → `CPDB/cpdb@//localhost:1521/FREEPDB1` (SQL Developer / DBeaver), or `./scripts/demo.sh sql`
@@ -64,36 +69,29 @@ cp .env.example .env          # optional: change SEED_ACCOUNTS (default 20 000 c
 
 ---
 
-## Run of show (≈ 20 min)
+## Run of show (≈ 15 min)
 
-The click-by-click presenter script is `docs/demo-script.md` (pain, proof, path, told through one customer, สุภา).
+The click-by-click script is `docs/demo-script.md`. The room watches สุภา's phone. The right-hand panel shows why that experience held.
 
-**0 · Set the scene (2 min).** The legacy CRM and billing estate runs on Oracle. RAC and Data Guard can scale it and fail it over. The pain is the cost, the specialist time, and how long that takes. The goal is a platform that is cheaper to run and easier to change, without a big-bang cut-over. The ODL is the step that lets new channels and modernised services move first while CustomerProfileDB stays the system of record.
+**0 · Set the scene.** The legacy CRM runs on Oracle. RAC and Data Guard can scale it and fail it over. The pain is the cost, the specialist time, and how long that takes before a promo night. โคม is the new channel. CustomerProfileDB stays the system of record.
 
-**1 · What the agent sees (5 min)** – tab ①
-1. Click a sample customer (or search a Thai name such as `สมชาย`, which uses Atlas Search with the Thai analyzer).
-2. Left: the legacy query, with **8 joins across 6 CustomerProfileDB tables**. It returns N flattened rows (CA × BA × SA × lines) that the application must re-assemble. Greyed cells are duplicated data.
-3. Right: **one indexed read** returns one document, ready to render.
-4. Talking point: the timings are real but measured on a laptop with synthetic data. The difference that holds at scale is the **shape of the work**, not the absolute milliseconds. (For production evidence, use real customer POC numbers rather than this demo.)
+**1 · Her morning.** Home shows the plan, data and minutes left, the bill, and her lines, all from one Customer 360 read. Open the bill, the balance, and search `แพ็กเกจ` (`lucene.thai` on the catalog).
 
-**2 · Changes everywhere in seconds (4 min)** – tab ②
-1. The mobile number is already filled in from tab ①. Change the line status to *Suspend - Debt* and click **Update in Oracle**. This mimics an CustomerProfileDB screen writing straight to Oracle; the ODL is not called.
-2. The big counter shows how long the change took to appear in the Customer 360 document (typically around 1–3 s on a laptop: LogMiner poll + Kafka + projector).
-3. Optional: open Kafka UI → topic `telco.CPDB.CP_ASSET_INSTANCE` to show the Debezium before/after event.
+**2 · Call centre.** Search `สุภา`. The card is the same document as the phone. A later purchase shows up on both without a reload.
 
-**3 · Open a new line in one step (6 min)** – tab ③
-1. Submit the form. This is the legacy route `POST /customer-account/v3/customer/accounts`, the same route AMP's converted service exposes. The response is `200 {accountNo, accountId}` in milliseconds.
-2. The timeline turns green step by step: **committed to MongoDB → written to Oracle CustomerProfileDB → captured back by CDC**. The Oracle rows are shown so the audience can see the record landed in CustomerProfileDB.
-3. Show the legacy error contract: click *invalid* next to idCardNum → `422 EB0048`. Submit the same ID twice → `422 EB0698 Failed Qualification`. Pick zipcode `99999` → `EX0023`. Pick activity *New* → `400 EX5007`.
-4. **Resilience:** `./scripts/demo.sh oracle-down`, create 2–3 customers (they still succeed; status shows *RETRYING* and the outbox fills up). Then `./scripts/demo.sh oracle-up` (Oracle takes about 30–60 s to reopen) and watch the outbox drain and the timelines complete.
+**3 · Promo night.** Start the spike on Oracle. She taps claim promo. Her tap latency is on the banner while Oracle's CPU climbs. Then serve the spike from the ODL. Her phone does not change. Oracle's CPU drops. RAC could absorb the spike too. It would not be ready by Friday.
 
-**4 · Peak night.** Start the spike on Oracle, then **Serve this spike from the ODL**. Oracle's CPU should fall. The answers do not stop. RAC could absorb this too. It would not be ready by Friday.
+**4 · Kill primary.** The election timer is on the right. Her phone keeps the last screen, with at most a brief retry, and no error page. Restore the node when the room has seen the new primary.
 
-**5 · When things fail.** **Kill primary** and read the election timer. Customer 360 keeps answering. **Restore MongoDB**. **Kill Oracle**, open a new line, and watch Accepted go up while Lost stays at 0. **Restore Oracle** and watch the outbox drain. Lost stays at 0.
+**5 · Kill Oracle.** Her balance is still there. She buys the eSIM add-on. The chip says activating (`RETRYING` in the outbox). Lost stays 0. Restore Oracle. The chip flips to active with no reload. The call-centre card matches.
 
-**6 · Add a node, then the path.** On Peak night, **Add a node**. Throughput should rise because reads spread across secondaries. Say that this is not sharding. Open **The path from here**: read offload, writes through the ODL, retire one legacy module at a time. A second region is Data Guard or GoldenGate on one side and another replica set or Atlas global clusters on the other. This laptop is one region.
+**6 · A tile with no release.** **Add eSIM / 5G add-on** on the document. A new tile appears on her phone. Oracle's tables do not change shape.
 
-**7 · Close (3 min).** Map it to the AMP plan. AMP converts the services (Create Account v3 is the first converted endpoint). The ODL lets those services go live on MongoDB **before** Oracle is retired, and CDC plus the outbox keep both sides consistent during the transition. The click-by-click version is `docs/demo-script.md`.
+**7 · Add a node.** On peak night, add a fourth MongoDB node. Say that this widens the replica set and is not sharding. She claims the promo again and is still fast.
+
+**8 · The path from here.** Read offload, writes through the ODL, retire one legacy module at a time. A second region is Data Guard or GoldenGate on one side and another replica set or Atlas global clusters on the other. This laptop is one region. The slide outline that matches this screen is `docs/closing-outline.md`.
+
+The Create Account form, the legacy error contract (`422 EB0048`, `422 EB0698`, `EX0023`, `400 EX5007`), and the Oracle status update are still on the right, for an architect who wants the write path up close. They are not the story the room came to see. Timings are real and measured on a laptop with synthetic data. The difference that holds at scale is the shape of the work. Use a customer POC for production numbers.
 
 ---
 
@@ -113,7 +111,7 @@ The click-by-click presenter script is `docs/demo-script.md` (pain, proof, path,
 | Kafka | Single KRaft broker + Kafka Connect | The customer's existing Kafka platform; RF=3; schema registry (Avro/Protobuf) |
 | CDC | Debezium LogMiner, `online_catalog` strategy | Debezium LogMiner/XStream, or Oracle GoldenGate if already licensed; size redo/archive log retention for snapshot and catch-up |
 | Projection | Node.js change-stream worker | The same pattern, or Atlas Stream Processing / Kafka Streams; add DLQ, metrics and alerts |
-| Write-back | Outbox → MERGE, insert-only Create Account | Per-endpoint ownership rules (which system owns which field), conflict detection on `MODIFICATION_NUM`, sequencing per aggregate |
+| Write-back | Outbox → MERGE. Create Account writes address, account, and the link. An add-on purchase writes a `CP_ASSET_INSTANCE` row. A top-up touches the existing line. | Per-endpoint ownership rules (which system owns which field), conflict detection on `MODIFICATION_NUM`, sequencing per aggregate |
 | Data | 6 CustomerProfileDB tables, ~30 columns each, synthetic | Full CustomerProfileDB and adjacent-schema scope from the AMP discovery; data-quality checks |
 | Security | Plain passwords in `.env`, no TLS | Vault/Secrets, TLS everywhere, least-privilege CDC user, field-level encryption for PII (ID card, mobile) |
 
@@ -136,15 +134,17 @@ odl/src/projector.js        Stage 1: change streams → customer360
 odl/src/api.js              ODL API + demo UI
 odl/src/syncback.js         Stage 2: outbox → Oracle
 odl/src/init.js             collections, indexes, search index, connector registration
-odl/public/                 demo UI (vanilla JS)
+odl/src/care.js            self-care view of one Customer 360 document, plus the catalog
+odl/src/purchase.js         add-on and top-up orders committed with the outbox
+odl/public/                 presenter UI: โคม on the left, machinery on the right
 odl/test/                   unit tests (node --test)
 scripts/demo.sh             up [--lite] | status | oracle-down | oracle-up | sql | mongo | logs | reset
-scripts/smoke-test.sh       both stages, both drills, the fourth node, and an offline read
-docs/demo-script.md         presenter script (pain, proof, path) for สุภา
+scripts/smoke-test.sh       both stages, the app's reads and purchases, both drills, the fourth node, and an offline read
+docs/demo-script.md         presenter script for the split screen, told through สุภา
 docs/closing-outline.md     slide outline that matches the in-app closing screen
 ```
 
-Unit tests (no Docker needed): `cd odl && npm install && npm test`. They cover the Customer 360 builder, grouping, account numbers, Thai ID checksum, both validation phases, write/CDC shape equivalence, and DDL ↔ MERGE column consistency.
+Unit tests (no Docker needed): `cd odl && npm install && npm test`. They cover the Customer 360 builder, the self-care view, purchase rows, grouping, account numbers, Thai ID checksum, both validation phases, write/CDC shape equivalence, and DDL ↔ MERGE column consistency.
 
 ---
 

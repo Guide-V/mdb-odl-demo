@@ -2,11 +2,13 @@
 
 Audience: a telco's architects, and the business analysts who feel the pain before they see a diagram.
 
-Persona: **สุภา นาคินทร์**, customer account `CA00000020`. She is already in the seed. She has a billing account and two mobile lines. Use her for every act so the room follows one person, not a tour of screens.
+The screen is split. **Left:** สุภา's phone, the self-care app **โคม** (an invented brand). **Right:** "What's happening behind her phone", the machinery. Thai is the default. The EN toggle is on the phone, for the room.
+
+Persona: **สุภา นาคินทร์**, customer account `CA00000020`. She is already in the seed. Her main line is 5G Max, she has a Family Share line, and account 20 also has fibre. Stay with her for every act.
 
 Time: about 15 minutes live. The short recording is the same path with the waits cut.
 
-Leave **Under the hood** off. Turn it on only when an architect asks how. The ribbons on every screen are the sentence to land before you click anything else.
+Leave **Under the hood** off. Turn it on only when an architect asks how. **Both** is the layout. **Her phone** and **Behind the phone** each go full screen if the room wants to lean in.
 
 Be fair about Oracle. RAC and Data Guard exist. The claim is cost, complexity, and time to scale, never "Oracle can't".
 
@@ -14,101 +16,139 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 ---
 
-## Act 1 — Pain
+## Act 1 — Her morning
 
-**Say.** "CustomerProfileDB runs the CRM. It works. When a promo night is coming, or a region needs another copy, the answer today is RAC or Data Guard. Both are real. Both are a project: licences, the people who know them, and a change window. สุภา does not care about any of that. She cares that the agent can see her lines."
+**Say.** "This is สุภา. She is not in a workshop. She is checking her phone before work. The app is called โคม. We made the name up. What she can see is her plan, what is left of her data and her minutes, the bill, and her lines."
 
-**Click.** *What the agent sees*. The search box already says `สุภา`. Press Search, then open **สุภา นาคินทร์**.
+**Tap, on the phone.** Home is already open. Point at the plan, the data and voice meters, the bill amount, and her lines.
 
-**Say, pointing at the ribbon.** "Why an ODL: the agent asked for one customer. Why MongoDB: the screen already wants one document."
+**Say.** "Every one of those reads is her Customer 360 document. One read. The app did not join six tables to draw this."
 
-**Say, pointing left then right.** "On the left are the six CustomerProfileDB tables that hold สุภา, and under them the join the legacy screen runs to make one answer. The grey cells are the same name and the same address, repeated once per line. On the right, that is สุภา. One document. The agent can talk."
+**Tap.** Bill. Then Top up, and point at the balance. Then Search, type `แพ็กเกจ`, and show the plans that come back.
 
-**Click.** **Add eSIM / 5G add-on**.
+**Say.** "Find a plan or add-on is Thai search, `lucene.thai`, on a small catalog that lives next to her document. No extra service."
 
-**Say.** "That field was not in the model this morning. It is on her document now. Oracle did not get an ALTER TABLE. Nothing restarted. The tables on the left are the same shape they were a second ago."
+**Tap.** The EN toggle, one screen, then back to TH. Business people in the room should hear their own language. Architects can follow the English labels.
 
-**If an architect leans in.** Turn on *Under the hood*. Name LogMiner, Kafka, `telco_raw`, and the projector. Then turn it off again.
+**Takeaway.** A new channel can be a real customer experience on day one, because the document is already the shape of the screen.
+
+**If an architect leans in.** On the right, open *What the agent sees*. Left of that panel: the six CustomerProfileDB tables and the 8-join. Right of it: the one document the phone just rendered. Grey cells are the same name and address, repeated once per line. Then come back to the split.
 
 ---
 
-## Act 2 — Proof
+## Act 2 — The agent has the same person
 
-### The legacy estate keeps moving
+**Click, on the right.** *Call centre*. The box already says `สุภา`. Press Search. Open her.
 
-**Click.** *Changes everywhere in seconds*. สุภา's mobile is already filled in.
+**Say.** "The agent did not get a different database. Thai search, then the same Customer 360 document the phone is holding. Watch the phone while I stay on this card."
 
-**Say.** "This is the old screen. It writes to Oracle. It does not know MongoDB exists."
+**Tap, on the phone.** Add-ons. Do not buy yet.
 
-**Click.** Set one line to *Suspend - Debt*. Press **Update in Oracle**.
+**Say.** "When she does buy, this card moves with her. One document, two jobs."
 
-**Say, while the counter runs.** "That number is the time until every channel agrees with the legacy screen. On this laptop it is a few seconds. It is a stream, not a file that arrives at 2am."
+**Takeaway.** The call centre and the app stop being two integration projects.
 
-Set the line back to *Active* if you want the desk tidy. You do not have to.
+---
 
-### A new channel takes an order
+## Act 3 — Promo night
 
-**Click.** *Open a new line in one step*. Press **New national ID**, then **Create account**.
+**Click, on the right.** *Peak night*. Press **Start the spike**. Leave the reads on Oracle.
 
-**Say.** "The shop gets an account number in the response. That is the commit. Oracle is not in that wait."
+**Say.** "It is 8pm. The promo is live. Every refresh in the country is สุภา's screen, thousands of times, and tonight those reads are still on the 8-join. Watch Oracle's CPU."
 
-**Say, as the timeline turns green.** "Committed in MongoDB. Written back to CustomerProfileDB. Captured again by CDC, so the document and the tables describe the same person. One transaction covered the document and the outbox. A crash in the middle does not leave an order that only one side knows about."
+**Tap, on the phone.** Home, then **กดรับโปร** / Claim promo.
 
-Optional, if the room knows the legacy errors: *Invalid ID* (`422 EB0048`), submit the same ID again (`422 EB0698`), zip `99999` (`EX0023`), activity *New* (`400 EX5007`).
-
-### Peak night
-
-**Click.** *Peak night*. Press **Start the spike** and leave the reads on Oracle.
-
-**Say.** "It is 8pm. The promo is live. Every app refresh is สุภา's screen, thousands of times. Watch Oracle's CPU and the time each lookup takes."
+**Say, pointing at the milliseconds on her banner, then at the CPU.** "She got an answer. That number is her tap, not a lab probe. The promo was a read of her document. Oracle's CPU is the cost of still asking the system of record to draw the app. RAC would absorb a night like this. It would not be ready by Friday."
 
 **Click.** **Serve this spike from the ODL**.
 
-**Say.** "Same question. The reads moved. Oracle's CPU drops, because we stopped asking it. The answers did not stop. RAC would also absorb this. It would not be ready by Friday."
+**Say.** "Same question. The reads moved. Her phone does not change. Oracle's CPU drops because we stopped asking it."
 
-### When something breaks
-
-**Click.** *When things fail*. Leave the spike running.
-
-**Say, pointing at the counter.** "Accepted, synced, lost. Lost is the number we are here to defend. It starts at zero."
-
-**Click.** **Kill primary**.
-
-**Say, while the timer runs.** "That container was the MongoDB primary. The timer is the election, measured from the moment it stopped until a new primary is serving. The app is still answering สุภา. Oracle does this too, with RAC or Data Guard. This is the same idea, stood up as three containers on a laptop."
-
-**Click.** **Restore MongoDB** when the room has seen the new primary. You can keep talking while the node rejoins.
-
-**Click.** **Kill Oracle**.
-
-**Say.** "CustomerProfileDB is down. Ask for สุภา again: the agent still has her. Now open a new line."
-
-**Click.** *Open a new line in one step*, create one account, then come back.
-
-**Say.** "Accepted went up. Synced did not. The order is RETRYING, not gone. Lost is still zero."
-
-**Click.** **Restore Oracle**. Wait until the outbox drains.
-
-**Say.** "Synced caught up. Lost is still zero. The order was never only in memory."
+**Takeaway.** The promo is a customer moment. The saving is headroom on the estate you already run, without a RAC project before the campaign.
 
 ---
 
-## Act 3 — Path
+## Act 4 — The primary disappears
 
-**Click.** *Peak night* again if the spike is still on the ODL. Press **Add a node**.
+**Click, on the right.** *When things fail*. Leave the spike running if it is still up. Point at Accepted, Synced, Lost. Lost starts at zero.
 
-**Say.** "A fourth MongoDB node joins the set while the spike is running. Reads that were pinned to one secondary spread out, and throughput climbs. Say this plainly: that is a replica set getting wider. It is not sharding. Sharding, splitting a country's customers across machines, is the Atlas conversation. We are not pretending a laptop did that."
+**Click.** **Kill primary**.
+
+**Say, while the timer runs.** "That container was the MongoDB primary. The timer is the election. Look at her phone, not at the timer."
+
+**Tap, on the phone.** Bill, then Home. If a thin line says **กำลังเชื่อมต่อใหม่**, let the room see it, then see it go. There is no error page.
+
+**Say.** "She kept her balance and her lines. At most a brief retry. Oracle does this too, with RAC or Data Guard. This is the same idea, three containers on a laptop, instead of a project."
+
+**Click.** **Restore MongoDB** when the room has seen the new primary. You can keep talking while the node rejoins.
+
+**Takeaway.** The customer experience survives the election. The timer is for the architects. The phone is for everyone else.
+
+---
+
+## Act 5 — Oracle has a bad night
+
+**Click.** **Kill Oracle**.
+
+**Say.** "CustomerProfileDB is down. This is the system of record. Watch her phone."
+
+**Tap.** Home. The plan, the meters, and the balance are still there. Open Top up if you want the balance large.
+
+**Tap.** Add-ons. Buy **อีซิม 5G**.
+
+**Say.** "She bought it. The chip says activating. That is the outbox, `RETRYING`, not a spinner we invented. The order is committed with her document. Oracle will be told when it comes back. Lost is still zero."
+
+**Click.** *Call centre*, if you are not already there. Her card shows the same add-on, activating. Then back is optional. The phone keeps polling. Do not reload it.
+
+**Click.** **Restore Oracle**. Leave both sides up.
+
+**Say, when the chip flips to active.** "No page reload. Synced caught up. Lost is still zero. The order was never only in memory."
+
+**Takeaway.** A channel can take money and change a product while the legacy estate is down, and the estate still becomes consistent afterwards. The customer saw "activating", not an error.
+
+---
+
+## Act 6 — A tile with no release
+
+**Click, on the right.** *What the agent sees*. สุภา should already be open. Press **Add eSIM / 5G add-on**.
+
+**Say.** "That field was not in the model this morning. I did not ship an app release, and Oracle did not get an ALTER TABLE."
+
+**Tap, on the phone.** Home or Add-ons. A new tile appears on its own.
+
+**Say.** "The app renders the field if it is on her document. The tables on the right are the same shape they were a second ago."
+
+**Takeaway.** A product experiment does not wait on a schema migration or an app-store release.
+
+---
+
+## Act 7 — Another node, the app stays fast
+
+**Click.** *Peak night*. The spike should be on the ODL. Press **Add a node**.
+
+**Say.** "A fourth MongoDB node joins while the spike is running. Reads that were pinned to one secondary spread out. Say this plainly: that is a replica set getting wider. It is not sharding. Sharding is the Atlas conversation. We are not pretending a laptop did that."
+
+**Tap, on the phone.** Claim promo again. Point at the new latency.
+
+**Say.** "She is still fast. Adding a node was for the spike, not a maintenance window she had to notice."
+
+**Takeaway.** Scale-out of reads is a membership change. Her screen does not get a release, and Oracle does not get a RAC change request.
+
+---
+
+## Act 8 — The path from here
 
 **Click.** *The path from here*.
 
-**Say.** "Three steps, in this order."
+**Say.** "Three steps, in this order. You just watched all three, from her side of the glass."
 
-1. "Read offload. What you just watched. The legacy screens stay. The busy reads move."
-2. "Writes through the ODL. New channels commit to MongoDB. The outbox keeps CustomerProfileDB honest until you are ready to stop writing a given module."
+1. "Read offload. The legacy screens stay. The busy reads, the ones that drew her phone tonight, move."
+2. "Writes through the ODL. She bought an add-on. The outbox keeps CustomerProfileDB honest until you are ready to stop writing a given module."
 3. "Retire a legacy module only after the ODL has owned it in production. One endpoint at a time. Create Account is the first."
 
 **Say, on the multi-region note.** "This laptop is one region. A second region is a real decision on both sides: Data Guard or GoldenGate for Oracle, and a second replica set or Atlas global clusters for MongoDB. The ODL does not skip that conversation. It gives you a path that does not start with a dual-site Oracle project."
 
-Turn *Under the hood* on for the last minute if the architects stayed. Leave the ribbons as the last thing the analysts see.
+Turn *Under the hood* on for the last minute if the architects stayed. Leave the phone as the last thing the analysts see. **Her phone** goes full screen for that.
 
 ---
 
@@ -116,7 +156,9 @@ Turn *Under the hood* on for the last minute if the architects stayed. Leave the
 
 | What you see | What to do |
 |---|---|
+| The phone says กำลังเชื่อมต่อใหม่ | That is the retry. Wait. Do not reload. The last screen stays up. |
 | Name search is briefly empty after Kill primary | `mongot` is reconnecting to the new primary. Wait a few seconds and search again. The analyzer is still `lucene.thai`. |
-| Spike button says lite mode | The stack was started with `./scripts/demo.sh up --lite`. That skips the load generator so a 16 GB laptop can run the story without the promo-night processes. Restart without `--lite` for Act 2's peak night. |
+| Plan search is empty for a few seconds after startup | The catalog index is still building. It is the same `lucene.thai` analyzer. |
+| Spike button says lite mode | The stack was started with `./scripts/demo.sh up --lite`. That skips the load generator so a 16 GB laptop can run the story without the promo-night processes. Restart without `--lite` for the promo night. Her phone still works in lite mode. |
 | Election takes longer than a few seconds | That is the real election. Read the timer. Do not apologise for it. |
-| Oracle restore sits on RETRYING | Oracle's listener is still opening. Leave the counter on screen. Lost stays 0. |
+| Activating sits there after Restore Oracle | Oracle's listener is still opening. Leave the chip on screen. Lost stays 0. It flips to active with no reload. |

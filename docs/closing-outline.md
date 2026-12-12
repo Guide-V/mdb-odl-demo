@@ -10,14 +10,16 @@ Use this if the room wants slides after the live demo. The in-app screen is *The
 
 ## 2. What the room just saw
 
-- สุภา, one customer, six Oracle tables and an 8-join, beside one Customer 360 document.
-- An eSIM / 5G field appeared on the document with no `ALTER TABLE` and no restart.
-- A legacy status change showed up on the document in seconds. The legacy screen did not call MongoDB.
-- A new account committed in MongoDB and was merged back to Oracle.
-- Promo-night reads moved off Oracle. Oracle's CPU fell. The answers did not stop.
-- Killing the MongoDB primary produced an election. The app kept serving.
-- Killing Oracle left Customer 360 up. New orders stayed `RETRYING` and then drained. Lost stayed at 0.
-- A fourth node joined live and reads spread across secondaries. Say out loud: that is not sharding.
+- สุภา, on her phone, reading one Customer 360 document: plan, data, minutes, bill, lines. Thai by default.
+- The call centre searched her name in Thai and opened that same document. A purchase on the phone showed up on the agent card.
+- She claimed a promo while Oracle's CPU climbed, and the tap latency was on her screen.
+- Killing the MongoDB primary produced an election. Her phone kept serving, with at most a brief retry.
+- Killing Oracle left her balance up. She bought an add-on. It showed activating, then active after Oracle returned, with no reload. Lost stayed at 0.
+- An eSIM / 5G field appeared as a tile on her phone with no app release and no `ALTER TABLE`.
+- A fourth node joined live and her next tap stayed fast. Say out loud: that is not sharding.
+- Beside that, for the architects: six Oracle tables and an 8-join, next to the one document her phone rendered.
+- A legacy status change still shows up on the document in seconds. The legacy screen does not call MongoDB.
+- A new account still commits in MongoDB and merges back to Oracle.
 
 ## 3. The path
 

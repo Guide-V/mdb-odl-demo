@@ -17,7 +17,11 @@ import {
   oracleConnectString, updateAssetSql, zipTreeSql,
 } from "./legacysql.js";
 import { ODL_DB, RAW_DB } from "./tables.js";
-import { nameSearchPipeline } from "./search.js";
+import { nameSearchPipeline, withPersonaFirst } from "./search.js";
+import { ensureCatalog } from "./catalog.js";
+import { PERSONA_ID, promoOffer, selfCareView } from "./care.js";
+import { catalogSearchPipeline } from "./care.js";
+import { composePurchase } from "./purchase.js";
 
 const uri = process.env.MONGODB_URI
   || "mongodb://admin:admin@127.0.0.1:27017/?directConnection=true&authSource=admin";
@@ -65,6 +69,33 @@ async function withOracle(fn) {
   }
 }
 
+async function nextPurchaseSeq(session) {
+  const doc = await counters.findOneAndUpdate(
+    { _id: "purchaseSeq" },
+    { $inc: { seq: 1 } },
+    { upsert: true, returnDocument: "after", session },
+  );
+  const seq = doc?.seq ?? doc?.value?.seq;
+  if (!seq) throw new Error("purchase sequence was not allocated");
+  return seq;
+}
+
+async function orderStatusMap(accountId) {
+  const events = await outbox.find(
+    { accountId, "payload.kind": "purchase" },
+    { projection: { status: 1, "payload.orderId": 1 } },
+  ).toArray();
+  return new Map(events.map((event) => [event.payload?.orderId, event.status]));
+}
+
+async function careFor(accountId) {
+  const started = Date.now();
+  const doc = await customer360.findOne({ _id: accountId });
+  if (!doc) return null;
+  const care = selfCareView(doc, { outboxByOrder: await orderStatusMap(accountId) });
+  return { source: "customer360", ms: Date.now() - started, care };
+}
+
 async function nextAccountSeq(session) {
   const doc = await counters.findOneAndUpdate(
     { _id: "accountNum" },
@@ -103,8 +134,90 @@ function summary(doc) {
 }
 
 async function searchCustomers(q) {
-  const docs = await customer360.aggregate(nameSearchPipeline(q)).toArray();
-  return { source: "search", customers: docs.map(summary) };
+  const query = String(q || "").trim();
+  const docs = await customer360.aggregate(nameSearchPipeline(query)).toArray();
+  let customers = docs.map(summary);
+  if (query) {
+    const persona = await customer360.findOne({ _id: PERSONA_ID }, { projection: { name: 1, accountId: 1, accountNo: 1, nationalId: 1, mobiles: 1 } });
+    if (persona?.name && persona.name.includes(query)) {
+      customers = withPersonaFirst(customers, summary(persona));
+    }
+  }
+  return { source: "search", customers };
+}
+
+async function createPurchase(body) {
+  const accountId = body.accountId;
+  if (!accountId) throw new RequestError(400, "EX5007", "accountId is required");
+  const doc = await customer360.findOne({ _id: accountId });
+  if (!doc) {
+    const error = new RequestError(404, "EX5007", "Customer was not found");
+    throw error;
+  }
+  const session = client.startSession();
+  let created;
+  try {
+    await session.withTransaction(async () => {
+      const seq = await nextPurchaseSeq(session);
+      const built = composePurchase({ doc, sku: body.sku, seq });
+      await customer360.updateOne(
+        { _id: accountId },
+        { $push: { "extensions.orders": built.order } },
+        { session },
+      );
+      await outbox.insertOne({
+        status: "PENDING",
+        attempts: 0,
+        nextAttemptAt: new Date(),
+        leaseUntil: null,
+        accountId,
+        accountNo: doc.accountNo,
+        payload: built.payload,
+        createdAt: new Date(),
+      }, { session });
+      created = { accountId, order: built.order };
+    });
+  } finally {
+    await session.endSession();
+  }
+  return created;
+}
+
+async function claimPromo(accountId) {
+  const started = Date.now();
+  const doc = await customer360.findOne(
+    { _id: accountId },
+    { projection: { name: 1, accountId: 1, accountNo: 1 } },
+  );
+  if (!doc) throw new RequestError(404, "EX5007", "Customer was not found");
+  return {
+    source: "customer360",
+    granted: true,
+    accountId: doc.accountId || doc._id,
+    name: doc.name,
+    offer: promoOffer(),
+    ms: Date.now() - started,
+  };
+}
+
+async function searchCatalog(q) {
+  const query = String(q || "").trim();
+  if (!query) return { source: "search", results: [] };
+  const docs = await odl.collection("catalog").aggregate(catalogSearchPipeline(query)).toArray();
+  return {
+    source: "search",
+    results: docs.map((item) => ({
+      sku: item._id,
+      kind: item.kind,
+      nameTh: item.nameTh,
+      nameEn: item.nameEn,
+      blurbTh: item.blurbTh,
+      blurbEn: item.blurbEn,
+      priceThb: item.priceThb,
+      dataMb: item.dataMb || 0,
+      voiceMin: item.voiceMin || 0,
+    })),
+  };
 }
 
 async function createAccount(body) {
@@ -367,12 +480,80 @@ async function proxyLoad(req, res) {
   }
 }
 
+async function readyCatalog() {
+  for (;;) {
+    try {
+      await ensureCatalog(odl, log);
+      return;
+    } catch (error) {
+      log(`catalog index: ${error.message}`);
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  }
+}
+readyCatalog();
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
     if (req.method === "POST" && url.pathname === "/customer-account/v3/customer/accounts") {
       const created = await createAccount(await readJson(req));
       send(res, 200, created);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/app/home") {
+      const id = url.searchParams.get("id") || PERSONA_ID;
+      const home = await careFor(id);
+      if (!home) {
+        send(res, 404, { message: "Customer was not found" });
+        return;
+      }
+      send(res, 200, home);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/app/catalog") {
+      const items = await odl.collection("catalog").find({}).sort({ _id: 1 }).toArray();
+      send(res, 200, {
+        source: "catalog",
+        items: items.map((item) => ({
+          sku: item._id,
+          kind: item.kind,
+          nameTh: item.nameTh,
+          nameEn: item.nameEn,
+          blurbTh: item.blurbTh,
+          blurbEn: item.blurbEn,
+          priceThb: item.priceThb,
+          dataMb: item.dataMb || 0,
+          voiceMin: item.voiceMin || 0,
+        })),
+      });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/app/search") {
+      send(res, 200, await searchCatalog(url.searchParams.get("q") || ""));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/app/promo") {
+      const body = await readJson(req);
+      send(res, 200, await claimPromo(body.accountId || PERSONA_ID));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/app/purchase") {
+      send(res, 200, await createPurchase(await readJson(req)));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/agent/search") {
+      send(res, 200, await searchCustomers(url.searchParams.get("q") || ""));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/agent/customer") {
+      const id = url.searchParams.get("id") || PERSONA_ID;
+      const home = await careFor(id);
+      if (!home) {
+        send(res, 404, { message: "Customer was not found" });
+        return;
+      }
+      send(res, 200, home);
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/samples") {

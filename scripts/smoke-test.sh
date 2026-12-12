@@ -111,6 +111,44 @@ read="$(curl -sf "$BASE/api/customer360?id=CA00000020")"
 [[ "$(jq -r '.legacy | length' <<<"$read")" -ge 2 ]] || fail "legacy join returned fewer than 2 rows"
 [[ "$(jq -r '.timings.customerMs' <<<"$read")" =~ ^[0-9]+$ ]] || fail "missing customer timing"
 echo "ok: legacy join and Customer 360 for CA00000020"
+
+echo "== self-care app =="
+home="$(curl -sf "$BASE/api/app/home?id=CA00000020")"
+[[ "$(jq -r '.source' <<<"$home")" == "customer360" ]] || fail "home did not come from Customer 360"
+[[ "$(jq -r '.care.name' <<<"$home")" == "สุภา นาคินทร์" ]] || fail "home name"
+[[ -n "$(jq -r '.care.plan.name' <<<"$home")" ]] || fail "home plan"
+[[ "$(jq -r '.care.lines | length' <<<"$home")" -ge 2 ]] || fail "home lines"
+[[ "$(jq -r '.care.bill.amountThb' <<<"$home")" -gt 0 ]] || fail "home bill"
+[[ "$(jq -r '.care.balanceThb' <<<"$home")" -ge 0 ]] || fail "home balance"
+[[ "$(jq -r '.care.data.remainingMb' <<<"$home")" -ge 0 ]] || fail "home data"
+echo "ok: self-care home for สุภา"
+
+require_plan() {
+  local start=${SECONDS} body=""
+  while [ $((SECONDS - start)) -lt 40 ]; do
+    if curl -sf --max-time 5 --get "$BASE/api/app/search" --data-urlencode "q=แพ็กเกจ" >"$WORK/catalog.json"; then
+      if [[ "$(jq -r '.source' "$WORK/catalog.json")" == "search" ]] \
+        && jq -e '[.results[] | select(.kind == "plan")] | length > 0' "$WORK/catalog.json" >/dev/null; then
+        echo "ok: Thai plan search แพ็กเกจ in $((SECONDS - start))s"
+        return 0
+      fi
+    fi
+    body="$(cat "$WORK/catalog.json" 2>/dev/null || true)"
+    sleep 0.5
+  done
+  fail "Thai plan search did not return a plan: ${body}"
+}
+require_plan
+
+agent="$(curl -sf "$BASE/api/agent/customer?id=CA00000020")"
+[[ "$(jq -r '.care.name' <<<"$agent")" == "$(jq -r '.care.name' <<<"$home")" ]] || fail "agent and app disagree on the name"
+[[ "$(jq -r '.care.plan.name' <<<"$agent")" == "$(jq -r '.care.plan.name' <<<"$home")" ]] || fail "agent and app disagree on the plan"
+[[ "$(jq -r '.source' <<<"$agent")" == "search" || "$(jq -r '.source' <<<"$agent")" == "customer360" ]] || fail "agent source"
+agent_search="$(curl -sf --get "$BASE/api/agent/search" --data-urlencode "q=สุภา")"
+[[ "$(jq -r '.source' <<<"$agent_search")" == "search" ]] || fail "agent search did not use Atlas Search"
+jq -e '[.customers[].accountId] | index("CA00000020") != null' <<<"$agent_search" >/dev/null \
+  || fail "agent search missed สุภา"
+echo "ok: agent view matches the app for สุภา"
 [[ "$(jq -r '.tables.source' <<<"$read")" == "oracle" ]] || fail "side-by-side tables did not come from Oracle"
 [[ "$(jq -r '.tables.rows.CP_ACCOUNT | length' <<<"$read")" -ge 3 ]] || fail "expected สุภา's account tree"
 [[ "$(jq -r '.tables.rows.CP_ASSET_INSTANCE | length' <<<"$read")" -ge 1 ]] || fail "expected สุภา's lines"
@@ -250,6 +288,9 @@ curl -sf -X POST "$BASE/api/drills/kill-oracle" >/dev/null || fail "kill oracle 
 sleep 1
 name="$(curl -sf --max-time 20 "$BASE/api/customer360?id=CA00000020" | jq -r '.customer.name')"
 [[ "$name" == "สุภา นาคินทร์" ]] || fail "Customer 360 missed สุภา while Oracle was down"
+home_down="$(curl -sf --max-time 20 "$BASE/api/app/home?id=CA00000020")"
+[[ "$(jq -r '.care.name' <<<"$home_down")" == "สุภา นาคินทร์" ]] || fail "self-care home missed สุภา while Oracle was down"
+[[ "$(jq -r '.care.balanceThb' <<<"$home_down")" -ge 0 ]] || fail "balance missing while Oracle was down"
 status="$(code_of POST /customer-account/v3/customer/accounts \
   "{\"activity\":\"Prospect\",\"idCardNum\":\"$(python3 - <<'PY'
 import random
@@ -260,11 +301,27 @@ PY
 )\",\"firstName\":\"คิว\",\"lastName\":\"รอ\",\"houseNo\":\"2/2\",\"zipcode\":\"10330\"}")"
 [[ "$status" == "200" ]] || fail "create during Oracle outage returned $status $(cat "$WORK/body.json")"
 queued="$(jq -r '.accountId' "$WORK/body.json")"
+status="$(code_of POST /api/app/purchase '{"accountId":"CA00000020","sku":"addon-esim"}')"
+[[ "$status" == "200" ]] || fail "add-on purchase during Oracle outage returned $status $(cat "$WORK/body.json")"
+purchase_id="$(jq -r '.order.id' "$WORK/body.json")"
+[[ "$purchase_id" == PO* ]] || fail "purchase id $purchase_id"
+activating=""
+for _ in $(seq 1 20); do
+  curl -sf "$BASE/api/app/home?id=CA00000020" >"$WORK/home.json" || true
+  curl -sf "$BASE/api/agent/customer?id=CA00000020" >"$WORK/agent.json" || true
+  if jq -e --arg id "$purchase_id" '.care.orders[] | select(.id == $id and .status == "activating")' "$WORK/home.json" >/dev/null \
+    && jq -e --arg id "$purchase_id" '.care.orders[] | select(.id == $id and .status == "activating")' "$WORK/agent.json" >/dev/null; then
+    activating=yes
+    break
+  fi
+  sleep 0.4
+done
+[[ -n "$activating" ]] || fail "add-on $purchase_id did not show activating on the app and the agent: $(cat "$WORK/home.json") $(cat "$WORK/agent.json")"
 sleep 1
 curl -sf "$BASE/api/drills" >"$WORK/drill.json"
 [[ "$(jq -r '.orders.lost' "$WORK/drill.json")" == "0" ]] || fail "lost an order while Oracle was down"
 [[ "$(jq -r '.orders.retrying' "$WORK/drill.json")" -ge 1 ]] || fail "outage order was not RETRYING"
-echo "ok: Oracle down, $queued queued, lost 0"
+echo "ok: Oracle down, $queued queued, $purchase_id activating, lost 0"
 curl -sf -X POST "$BASE/api/drills/restore-oracle" >/dev/null || fail "restore oracle failed"
 drained=""
 for _ in $(seq 1 40); do
@@ -276,8 +333,20 @@ for _ in $(seq 1 40); do
   sleep 3
 done
 [[ -n "$drained" ]] || fail "queued order did not drain: $(cat "$WORK/timeline.json")"
+active=""
+for _ in $(seq 1 40); do
+  curl -sf "$BASE/api/app/home?id=CA00000020" >"$WORK/home.json" || true
+  curl -sf "$BASE/api/agent/customer?id=CA00000020" >"$WORK/agent.json" || true
+  if jq -e --arg id "$purchase_id" '.care.orders[] | select(.id == $id and .status == "active")' "$WORK/home.json" >/dev/null \
+    && jq -e --arg id "$purchase_id" '.care.orders[] | select(.id == $id and .status == "active")' "$WORK/agent.json" >/dev/null; then
+    active=yes
+    break
+  fi
+  sleep 3
+done
+[[ -n "$active" ]] || fail "add-on $purchase_id did not become active: $(cat "$WORK/home.json")"
 [[ "$(curl -sf "$BASE/api/drills" | jq -r '.orders.lost')" == "0" ]] || fail "lost an order after restore"
-echo "ok: Oracle restored, $queued synced, lost 0"
+echo "ok: Oracle restored, $queued synced, $purchase_id active, lost 0"
 
 echo "== add a node =="
 curl -sf -X POST "$BASE/api/scale/node" >"$WORK/scale.json" || fail "add node failed $(cat "$WORK/scale.json" 2>/dev/null)"
@@ -297,8 +366,13 @@ if curl -sf --max-time 5 https://example.com >/dev/null; then
 fi
 curl -sf --max-time 15 "$BASE/api/customer360?id=CA00000020" | jq -e '.customer.name == "สุภา นาคินทร์"' >/dev/null \
   || fail "Customer 360 failed with egress blocked"
+curl -sf --max-time 15 "$BASE/api/app/home?id=CA00000020" | jq -e '.care.name == "สุภา นาคินทร์" and .source == "customer360"' >/dev/null \
+  || fail "self-care home failed with egress blocked"
+curl -sf --max-time 15 --get "$BASE/api/app/search" --data-urlencode "q=แพ็กเกจ" \
+  | jq -e '.source == "search" and ([.results[] | select(.kind == "plan")] | length > 0)' >/dev/null \
+  || fail "Thai plan search failed with egress blocked"
 require_search "สมชาย" "สมชาย" "search with egress blocked"
-echo "ok: egress blocked, Customer 360 and search still served"
+echo "ok: egress blocked, Customer 360, the app, and search still served"
 sudo -n iptables-legacy-restore <"$WORK/iptables.rules"
 rm -f "$WORK/iptables.rules"
 
