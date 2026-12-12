@@ -20,6 +20,23 @@ need curl
 need jq
 need python3
 
+require_search() {
+  local q="$1" needle="$2" label="$3"
+  local start=${SECONDS} body=""
+  while [ $((SECONDS - start)) -lt 20 ]; do
+    if curl -sf --max-time 5 --get "$BASE/api/search" --data-urlencode "q=$q" >"$WORK/search.json"; then
+      if [[ "$(jq -r '.source' "$WORK/search.json")" == "search" ]] \
+        && jq -e --arg n "$needle" '[.customers[].name] | any(contains($n))' "$WORK/search.json" >/dev/null; then
+        echo "ok: $label via search in $((SECONDS - start))s"
+        return 0
+      fi
+    fi
+    body="$(cat "$WORK/search.json" 2>/dev/null || true)"
+    sleep 0.5
+  done
+  fail "$label did not return from search: ${body}"
+}
+
 code_of() {
   local method="$1" path="$2" body="${3:-}"
   if [[ -n "$body" ]]; then
@@ -66,6 +83,9 @@ restore() {
       -d "{\"rowId\":\"${PROBE_ASSET}\",\"status\":\"${ORIGINAL_STATUS}\"}" \
       "$BASE/api/oracle/asset-status" >/dev/null || true
   fi
+  if [[ -f "${WORK}/iptables.rules" ]]; then
+    sudo -n iptables-legacy-restore < "${WORK}/iptables.rules" || true
+  fi
   rm -rf "$WORK"
 }
 trap restore EXIT
@@ -83,16 +103,27 @@ curl -sf "$BASE/api/samples" | jq -e 'map(.accountId) | index("CA00000001") != n
   || fail "sample CA00000001 missing"
 echo "ok: samples"
 
-search="$(curl -sf --get "$BASE/api/search" --data-urlencode "q=สมชาย")"
-[[ "$(jq -r '.source' <<<"$search")" == "search" ]] || fail "name search did not use Atlas Search"
-[[ "$(jq -r '.customers | length' <<<"$search")" -ge 1 ]] || fail "สมชาย returned no customers"
-echo "ok: Atlas Search สมชาย"
+require_search "สมชาย" "สมชาย" "name search สมชาย"
+require_search "สุภา" "สุภา" "name search สุภา"
 
 read="$(curl -sf "$BASE/api/customer360?id=CA00000020")"
 [[ "$(jq -r '.customer.name' <<<"$read")" == "สุภา นาคินทร์" ]] || fail "unexpected customer name"
 [[ "$(jq -r '.legacy | length' <<<"$read")" -ge 2 ]] || fail "legacy join returned fewer than 2 rows"
 [[ "$(jq -r '.timings.customerMs' <<<"$read")" =~ ^[0-9]+$ ]] || fail "missing customer timing"
 echo "ok: legacy join and Customer 360 for CA00000020"
+[[ "$(jq -r '.tables.source' <<<"$read")" == "oracle" ]] || fail "side-by-side tables did not come from Oracle"
+[[ "$(jq -r '.tables.rows.CP_ACCOUNT | length' <<<"$read")" -ge 3 ]] || fail "expected สุภา's account tree"
+[[ "$(jq -r '.tables.rows.CP_ASSET_INSTANCE | length' <<<"$read")" -ge 1 ]] || fail "expected สุภา's lines"
+[[ "$(jq -r '.joinSql' <<<"$read")" == *"cp_zipcode"* ]] || fail "join SQL missing"
+echo "ok: Oracle tables beside the join"
+
+addon="$(curl -sf -X POST -H "content-type: application/json" \
+  -d '{"accountId":"CA00000020"}' "$BASE/api/customer360/addon")"
+[[ "$(jq -r '.extensions.esim5g.productName' <<<"$addon")" == "eSIM 5G add-on" ]] || fail "addon was not stored"
+seen="$(curl -sf "$BASE/api/customer360?id=CA00000020")"
+[[ "$(jq -r '.customer.extensions.esim5g.productName' <<<"$seen")" == "eSIM 5G add-on" ]] || fail "addon not on the document"
+[[ "$(jq -r '.tables.rows.CP_ACCOUNT | length' <<<"$seen")" -ge 3 ]] || fail "Oracle tables changed shape for an ODL field"
+echo "ok: eSIM field added with no Oracle migration"
 
 ORIGINAL_STATUS="$(asset_status)"
 [[ -n "$ORIGINAL_STATUS" && "$ORIGINAL_STATUS" != "null" ]] || fail "probe asset $PROBE_ASSET not found"
@@ -158,10 +189,117 @@ done
 jq -e --arg id "$account_id" '.oracleRows.account[0].ROW_ID == $id and .oracleRows.account[0].STATUS_CD == "Prospect"' "$WORK/timeline.json" >/dev/null \
   || fail "Oracle row missing for $account_id"
 echo "ok: outbox merged and CDC captured $account_id"
+require_search "ควัน" "ควัน" "search finds the CDC-synced customer"
+
+echo "== peak night =="
+load="$(curl -sf "$BASE/api/load" || echo '{"enabled":false}')"
+if [[ "$(jq -r '.enabled // false' <<<"$load")" != "true" ]]; then
+  echo "ok: lite mode, load generator skipped"
+else
+  curl -sf -X POST -H "content-type: application/json" \
+    -d '{"running":true,"target":"oracle"}' "$BASE/api/load" >/dev/null
+  oracle_ops=0
+  for _ in $(seq 1 25); do
+    oracle_ops="$(curl -sf "$BASE/api/load" | jq -r '.latest.oracleOps // 0')"
+    [[ "${oracle_ops}" -gt 0 ]] && break
+    sleep 0.4
+  done
+  [[ "${oracle_ops}" -gt 0 ]] || fail "Oracle spike produced no reads"
+  curl -sf -X POST -H "content-type: application/json" \
+    -d '{"running":true,"target":"odl"}' "$BASE/api/load" >/dev/null
+  odl_ops=0
+  oracle_after=1
+  for _ in $(seq 1 25); do
+    read -r odl_ops oracle_after < <(curl -sf "$BASE/api/load" | jq -r '"\(.latest.odlOps // 0) \(.latest.oracleOps // 0)"')
+    [[ "${odl_ops}" -gt 0 && "${oracle_after}" -eq 0 ]] && break
+    sleep 0.4
+  done
+  [[ "${odl_ops}" -gt 0 ]] || fail "ODL spike produced no reads"
+  [[ "${oracle_after}" -eq 0 ]] || fail "Oracle was still serving ${oracle_after} reads/s after the switch"
+  curl -sf -X POST -H "content-type: application/json" \
+    -d '{"running":false,"target":"odl"}' "$BASE/api/load" >/dev/null
+  echo "ok: spike moved from Oracle (${oracle_ops}/s) to the ODL (${odl_ops}/s)"
+fi
 
 status="$(code_of POST /customer-account/v3/customer/accounts \
   "{\"activity\":\"Prospect\",\"idCardNum\":\"$NID\",\"firstName\":\"ควัน\",\"lastName\":\"ทดสอบ\",\"houseNo\":\"1/1\",\"zipcode\":\"10330\"}")"
 [[ "$status" == "422" ]] || fail "duplicate returned $status"
 expect 422 EB0698 "Failed Qualification"
+
+echo "== failure drills =="
+curl -sf -X POST "$BASE/api/drills/kill-primary" >/dev/null || fail "kill primary failed"
+election=""
+for _ in $(seq 1 50); do
+  curl -sf "$BASE/api/drills" >"$WORK/drill.json"
+  if [[ "$(jq -r '.mongo.phase' "$WORK/drill.json")" == "serving" ]]; then
+    election="$(jq -r '.mongo.electionMs' "$WORK/drill.json")"
+    break
+  fi
+  sleep 0.4
+done
+[[ "$election" =~ ^[0-9]+$ ]] || fail "primary election did not finish"
+name="$(curl -sf --max-time 20 "$BASE/api/customer360?id=CA00000020" | jq -r '.customer.name')"
+[[ "$name" == "สุภา นาคินทร์" ]] || fail "Customer 360 missed สุภา during failover"
+curl -sf -X POST "$BASE/api/drills/restore-mongo" >/dev/null || fail "restore mongo failed"
+lost="$(curl -sf "$BASE/api/drills" | jq -r '.orders.lost')"
+[[ "$lost" == "0" ]] || fail "lost $lost after the primary drill"
+echo "ok: primary election ${election}ms, lost ${lost}"
+require_search "สุภา" "สุภา" "search after primary election"
+
+curl -sf -X POST "$BASE/api/drills/kill-oracle" >/dev/null || fail "kill oracle failed"
+sleep 1
+name="$(curl -sf --max-time 20 "$BASE/api/customer360?id=CA00000020" | jq -r '.customer.name')"
+[[ "$name" == "สุภา นาคินทร์" ]] || fail "Customer 360 missed สุภา while Oracle was down"
+status="$(code_of POST /customer-account/v3/customer/accounts \
+  "{\"activity\":\"Prospect\",\"idCardNum\":\"$(python3 - <<'PY'
+import random
+body = "89" + "".join(str(random.randint(0, 9)) for _ in range(10))
+total = sum(int(body[i]) * (13 - i) for i in range(12))
+print(body + str((11 - (total % 11)) % 10))
+PY
+)\",\"firstName\":\"คิว\",\"lastName\":\"รอ\",\"houseNo\":\"2/2\",\"zipcode\":\"10330\"}")"
+[[ "$status" == "200" ]] || fail "create during Oracle outage returned $status $(cat "$WORK/body.json")"
+queued="$(jq -r '.accountId' "$WORK/body.json")"
+sleep 1
+curl -sf "$BASE/api/drills" >"$WORK/drill.json"
+[[ "$(jq -r '.orders.lost' "$WORK/drill.json")" == "0" ]] || fail "lost an order while Oracle was down"
+[[ "$(jq -r '.orders.retrying' "$WORK/drill.json")" -ge 1 ]] || fail "outage order was not RETRYING"
+echo "ok: Oracle down, $queued queued, lost 0"
+curl -sf -X POST "$BASE/api/drills/restore-oracle" >/dev/null || fail "restore oracle failed"
+drained=""
+for _ in $(seq 1 40); do
+  curl -sf "$BASE/api/timeline?accountId=$queued" >"$WORK/timeline.json" || true
+  if jq -e '.outboxStatus == "DONE"' "$WORK/timeline.json" >/dev/null; then
+    drained=yes
+    break
+  fi
+  sleep 3
+done
+[[ -n "$drained" ]] || fail "queued order did not drain: $(cat "$WORK/timeline.json")"
+[[ "$(curl -sf "$BASE/api/drills" | jq -r '.orders.lost')" == "0" ]] || fail "lost an order after restore"
+echo "ok: Oracle restored, $queued synced, lost 0"
+
+echo "== add a node =="
+curl -sf -X POST "$BASE/api/scale/node" >"$WORK/scale.json" || fail "add node failed $(cat "$WORK/scale.json" 2>/dev/null)"
+[[ "$(jq -r '.state' "$WORK/scale.json")" == "SECONDARY" || "$(jq -r '.state' "$WORK/scale.json")" == "PRIMARY" ]] \
+  || fail "mongo4 is $(jq -r '.state' "$WORK/scale.json")"
+echo "ok: $(jq -r '.host' "$WORK/scale.json") joined as $(jq -r '.state' "$WORK/scale.json")"
+require_search "สมชาย" "สมชาย" "search after the fourth node joined"
+
+echo "== offline =="
+sudo -n iptables-legacy-save >"$WORK/iptables.rules"
+sudo -n iptables-legacy -I OUTPUT 1 -o lo -j ACCEPT
+sudo -n iptables-legacy -I OUTPUT 2 -d 172.16.0.0/12 -j ACCEPT
+sudo -n iptables-legacy -I OUTPUT 3 -j REJECT
+sudo -n iptables-legacy -I DOCKER-USER 1 -i br-+ ! -o br-+ -j REJECT
+if curl -sf --max-time 5 https://example.com >/dev/null; then
+  fail "host could still reach the internet"
+fi
+curl -sf --max-time 15 "$BASE/api/customer360?id=CA00000020" | jq -e '.customer.name == "สุภา นาคินทร์"' >/dev/null \
+  || fail "Customer 360 failed with egress blocked"
+require_search "สมชาย" "สมชาย" "search with egress blocked"
+echo "ok: egress blocked, Customer 360 and search still served"
+sudo -n iptables-legacy-restore <"$WORK/iptables.rules"
+rm -f "$WORK/iptables.rules"
 
 echo "smoke-test passed"

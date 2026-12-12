@@ -55,11 +55,62 @@ JOIN cp_address cad ON cad.row_id = cal.address_id
 JOIN cp_zipcode z ON z.zipcode = cad.zipcode
 WHERE ca.row_id = :row_id AND ca.account_type = 'Customer'`;
 
+export const accountTreeSql = `SELECT row_id, account_type, account_num, name, status_cd, parent_row_id
+FROM cp_account
+WHERE row_id = :row_id OR root_row_id = :row_id
+ORDER BY account_type, row_id`;
+
+export const addressTreeSql = `SELECT d.row_id, d.addr_line1, d.subdistrict_th, d.district_th, d.province_th, d.zipcode
+FROM cp_address d
+WHERE d.row_id IN (
+  SELECT l.address_id
+    FROM cp_accnt_addr l
+    JOIN cp_account a ON a.row_id = l.account_id
+   WHERE a.row_id = :row_id OR a.root_row_id = :row_id
+)
+ORDER BY d.row_id`;
+
+export const linkTreeSql = `SELECT l.row_id, l.account_id, l.address_id, l.addr_type_cd
+FROM cp_accnt_addr l
+JOIN cp_account a ON a.row_id = l.account_id
+WHERE a.row_id = :row_id OR a.root_row_id = :row_id
+ORDER BY l.row_id`;
+
+export const zipTreeSql = `SELECT DISTINCT z.zipcode, z.subdistrict_th, z.district_th, z.province_th
+FROM cp_zipcode z
+JOIN cp_address d ON d.zipcode = z.zipcode
+WHERE d.row_id IN (
+  SELECT l.address_id
+    FROM cp_accnt_addr l
+    JOIN cp_account a ON a.row_id = l.account_id
+   WHERE a.row_id = :row_id OR a.root_row_id = :row_id
+)
+ORDER BY z.zipcode`;
+
+export const billTreeSql = `SELECT bp.row_id, bp.account_id, bp.bill_cycle, bp.payment_method, bp.bill_lang
+FROM cp_bill_profile bp
+JOIN cp_account a ON a.row_id = bp.account_id
+WHERE a.row_id = :row_id OR a.root_row_id = :row_id
+ORDER BY bp.row_id`;
+
+export const assetTreeSql = `SELECT ai.row_id, ai.service_account_id, ai.msisdn, ai.status_cd, ai.product_name
+FROM cp_asset_instance ai
+JOIN cp_account sa ON sa.row_id = ai.service_account_id
+WHERE sa.row_id = :row_id OR sa.root_row_id = :row_id
+ORDER BY ai.row_id`;
+
 export const updateAssetSql = `UPDATE cp_asset_instance
 SET status_cd = :status_cd,
     modification_num = modification_num + 1,
     last_upd = SYSDATE
 WHERE row_id = :row_id`;
+
+export function oracleConnectString(base = process.env.ORACLE_CONNECT_STRING || "oracle:1521/FREEPDB1") {
+  if (String(base).startsWith("(")) return base;
+  const [hostPort, service = "FREEPDB1"] = String(base).split("/");
+  const [host, port = "1521"] = hostPort.split(":");
+  return `(DESCRIPTION=(CONNECT_TIMEOUT=3)(TRANSPORT_CONNECT_TIMEOUT=2)(ADDRESS=(PROTOCOL=TCP)(HOST=${host})(PORT=${port}))(CONNECT_DATA=(SERVICE_NAME=${service})))`;
+}
 
 export function bindsFor(row, columns) {
   const binds = {};

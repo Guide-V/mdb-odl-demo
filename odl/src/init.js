@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { MongoClient } from "mongodb";
 import { ODL_DB, RAW_DB, RAW_TABLES } from "./tables.js";
+import { NAME_SEARCH_ANALYZER, nameSearchIndex } from "./search.js";
 
 const connectUrl = process.env.CONNECT_URL || "http://connect:8083";
 const mongoUri = process.env.MONGODB_URI || "mongodb://admin:admin@atlas:27017/?directConnection=true&authSource=admin";
@@ -153,25 +154,42 @@ export async function ensureCustomer360(odl, raw) {
   await customer360.createIndex({ accountNo: 1 }, { unique: true, name: "account_no" });
   await customer360.createIndex({ mobiles: 1 }, { name: "mobiles" });
   await customer360.createIndex({ baNumbers: 1 }, { name: "ba_numbers" });
-  try {
-    await customer360.createSearchIndex({
-      name: "customer360_name_th",
-      definition: {
-        mappings: {
-          dynamic: false,
-          fields: {
-            name: { type: "string", analyzer: "lucene.thai" },
-          },
-        },
-      },
-    });
-    log("created Atlas Search index customer360_name_th");
-  } catch (error) {
-    const message = String(error.message || error);
-    if (!/already exists|IndexAlreadyExists|equivalent index/i.test(message)) {
-      log(`search index not created yet: ${message}`);
+  const analyzers = [NAME_SEARCH_ANALYZER, "lucene.standard"];
+  let created = false;
+  for (const analyzer of analyzers) {
+    try {
+      await customer360.createSearchIndex(nameSearchIndex(analyzer));
+      log(`created search index customer360_name_th with ${analyzer}`);
+      created = true;
+      break;
+    } catch (error) {
+      const message = String(error.message || error);
+      if (/already exists|IndexAlreadyExists|equivalent index/i.test(message)) {
+        created = true;
+        break;
+      }
+      log(`search analyzer ${analyzer} was not accepted: ${message}`);
     }
   }
+  if (!created) {
+    throw new Error("mongot did not accept a name search index");
+  }
+  const deadline = Date.now() + 90000;
+  while (Date.now() < deadline) {
+    try {
+      const indexes = await customer360.listSearchIndexes("customer360_name_th").toArray();
+      const index = indexes[0];
+      if (index && (index.queryable || index.status === "READY")) {
+        log(`search index customer360_name_th is ${index.status || "queryable"}`);
+        return;
+      }
+      log(`search index customer360_name_th is ${index?.status || "not listed yet"}`);
+    } catch (error) {
+      log(`search index status: ${error.message}`);
+    }
+    await sleep(2000);
+  }
+  throw new Error("search index customer360_name_th did not become queryable");
 }
 
 async function main() {

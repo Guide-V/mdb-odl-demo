@@ -68,8 +68,8 @@ async function loadSamples() {
 async function search(query) {
   const result = await getJson(`/api/search?q=${encodeURIComponent(query)}`);
   $("search-source").textContent = result.source === "search"
-    ? "Atlas Search · lucene.thai"
-    : "Regex fallback while the search index builds";
+    ? "MongoDB Search · lucene.thai"
+    : result.source;
   renderPeople($("search-results"), result.customers);
 }
 
@@ -103,6 +103,60 @@ function greyDuplicates(table) {
       }
     }
   }
+}
+
+function renderTables(tables) {
+  const payload = tables || { rows: {} };
+  const rows = payload.rows || {};
+  const names = ["CP_ACCOUNT", "CP_ADDRESS", "CP_ACCNT_ADDR", "CP_ZIPCODE", "CP_BILL_PROFILE", "CP_ASSET_INSTANCE"];
+  $("oracle-tables").replaceChildren(...names.map((name) => {
+    const list = rows[name] || [];
+    const card = el("section");
+    card.className = "mini";
+    card.append(el("h3", `${name} · ${list.length}`));
+    const wrap = el("div");
+    wrap.className = "scroll";
+    const table = document.createElement("table");
+    const keys = list[0] ? Object.keys(list[0]) : [];
+    const head = document.createElement("thead");
+    const hr = document.createElement("tr");
+    for (const key of keys) hr.append(el("th", key));
+    head.append(hr);
+    const body = document.createElement("tbody");
+    for (const row of list) {
+      const tr = document.createElement("tr");
+      for (const key of keys) tr.append(el("td", row[key] == null ? "" : String(row[key])));
+      body.append(tr);
+    }
+    if (!list.length) {
+      const tr = document.createElement("tr");
+      tr.append(el("td", "No rows"));
+      body.append(tr);
+    }
+    table.append(head, body);
+    wrap.append(table);
+    card.append(wrap);
+    return card;
+  }));
+  const source = payload.source === "oracle"
+    ? "Read just now from CustomerProfileDB. Nothing here was copied by hand."
+    : (payload.warning || "Showing the CDC landing zone.");
+  $("tables-meta").textContent = source;
+}
+
+function renderAddon(doc) {
+  const addon = doc.extensions?.esim5g;
+  const note = $("addon-note");
+  if (!addon) {
+    note.textContent = "A new field on this document. No ALTER TABLE, no outage.";
+    return;
+  }
+  note.textContent = "That field is only on the document. Oracle's tables did not change, and nothing restarted.";
+  const block = el("section");
+  block.className = "fresh";
+  block.append(el("h3", addon.productName));
+  block.append(el("p", `${addon.status} · ICCID ${addon.iccid}`));
+  $("doc-card").append(block);
 }
 
 function renderDocument(doc) {
@@ -142,6 +196,7 @@ function renderDocument(doc) {
   if (!(doc.billingAccounts || []).length) {
     card.append(el("p", "Prospect. No billing account yet."));
   }
+  renderAddon(doc);
   return lines;
 }
 
@@ -168,6 +223,8 @@ async function loadCustomer(accountId) {
   const body = $("legacy-table").tBodies[0];
   body.replaceChildren(...rows.map(legacyRow));
   greyDuplicates($("legacy-table"));
+  renderTables(payload.tables);
+  $("join-sql").textContent = payload.joinSql || "";
   const timings = payload.timings || {};
   $("legacy-meta").textContent = `${rows.length} flattened row${rows.length === 1 ? "" : "s"} · ${timings.legacyMs ?? "–"} ms · duplicated cells are grey`;
   const assets = renderDocument(payload.customer);
@@ -332,6 +389,22 @@ $("search-form").addEventListener("submit", (event) => {
   search($("search").value.trim());
 });
 
+$("btn-addon").addEventListener("click", async () => {
+  if (!state.accountId) return;
+  $("addon-note").textContent = "Writing the new field…";
+  const response = await fetch("/api/customer360/addon", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ accountId: state.accountId }),
+  });
+  const body = await response.json();
+  if (!response.ok) {
+    $("addon-note").textContent = body.message || "The add-on could not be saved.";
+    return;
+  }
+  await loadCustomer(state.accountId);
+});
+
 $("change-form").addEventListener("submit", updateInOracle);
 
 $("create-form").addEventListener("submit", (event) => {
@@ -363,8 +436,203 @@ $("btn-again").addEventListener("click", () => {
 
 $("btn-fresh").addEventListener("click", freshId);
 
+const loadUi = { running: false, target: "oracle", enabled: true };
+let loadGen = 0;
+
+function fmt(value, suffix) {
+  if (value == null || Number.isNaN(value)) return "–";
+  return `${value}${suffix || ""}`;
+}
+
+function drawChart(samples) {
+  const svg = $("load-chart");
+  if (!svg) return;
+  const width = 640;
+  const height = 170;
+  const pad = 12;
+  const list = samples.length ? samples : [{ oracleCpu: 0, oracleOps: 0, odlOps: 0, target: "oracle" }];
+  const cpuMax = Math.max(40, ...list.map((sample) => sample.oracleCpu || 0));
+  const opsMax = Math.max(5, ...list.map((sample) => Math.max(sample.oracleOps || 0, sample.odlOps || 0)));
+  const x = (index) => pad + (list.length < 2 ? 0 : (index / (list.length - 1)) * (width - pad * 2));
+  const yOf = (value, max) => height - pad - (value / max) * (height - pad * 2);
+  const path = (pick, max) => list.map((sample, index) => {
+    const cmd = index === 0 ? "M" : "L";
+    return `${cmd}${x(index).toFixed(1)},${yOf(pick(sample) || 0, max).toFixed(1)}`;
+  }).join(" ");
+  const cpu = path((sample) => sample.oracleCpu, cpuMax);
+  const ops = path((sample) => (sample.target === "odl" ? sample.odlOps : sample.oracleOps), opsMax);
+  svg.replaceChildren();
+  for (const [d, name] of [[cpu, "cpu"], [ops, "ops"]]) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    node.setAttribute("d", d);
+    node.setAttribute("class", name);
+    svg.append(node);
+  }
+}
+
+function paintLoad(body) {
+  loadUi.enabled = body.enabled !== false;
+  loadUi.running = Boolean(body.running);
+  loadUi.target = body.target || "oracle";
+  const latest = body.latest || {};
+  $("stat-cpu").textContent = fmt(latest.oracleCpu, "%");
+  $("stat-ora-ms").textContent = fmt(latest.oracleLatencyMs, " ms");
+  $("stat-ora-ops").textContent = fmt(latest.oracleOps);
+  $("stat-odl-ms").textContent = fmt(latest.odlLatencyMs, " ms");
+  $("stat-odl-ops").textContent = fmt(latest.odlOps);
+  $("btn-spike").textContent = loadUi.running ? "Stop the spike" : "Start the spike";
+  $("btn-target").textContent = loadUi.target === "odl"
+    ? "Serve this spike from Oracle"
+    : "Serve this spike from the ODL";
+  if (!loadUi.enabled) {
+    $("load-caption").textContent = body.message || "Lite mode is on, so the spike is not running.";
+  } else if (loadUi.running && loadUi.target === "odl") {
+    $("load-caption").textContent = "The spike is on the ODL. Oracle's CPU should fall. The answers did not stop.";
+  } else if (loadUi.running) {
+    $("load-caption").textContent = "The spike is on Oracle. This is the 8-join, once per lookup.";
+  }
+  const latestNodes = latest.nodes || {};
+  const nodeText = Object.entries(latestNodes)
+    .map(([host, ops]) => `${host.split(":")[0]} ${ops}/s`)
+    .join(" · ");
+  $("node-reads").textContent = nodeText
+    ? `${body.spread || latest.spread ? "Reads spread across secondaries" : "Reads pinned to one secondary"}: ${nodeText}`
+    : "";
+  drawChart(body.samples || []);
+}
+
+async function refreshLoad() {
+  const gen = ++loadGen;
+  try {
+    const body = await getJson("/api/load");
+    if (gen !== loadGen) return;
+    paintLoad(body);
+  } catch (error) {
+    if (gen === loadGen) $("load-caption").textContent = error.message;
+  }
+}
+
+async function postLoad(body) {
+  const gen = ++loadGen;
+  const response = await fetch("/api/load", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const payload = await response.json();
+  if (gen !== loadGen) return;
+  paintLoad(payload);
+}
+
+$("btn-spike").addEventListener("click", () => {
+  if (!loadUi.enabled) return;
+  postLoad({ running: !loadUi.running, target: loadUi.target });
+});
+
+$("btn-target").addEventListener("click", () => {
+  if (!loadUi.enabled) return;
+  postLoad({ running: true, target: loadUi.target === "odl" ? "oracle" : "odl" });
+});
+
+$("btn-scale").addEventListener("click", async () => {
+  $("scale-note").textContent = "Starting a fourth MongoDB node and waiting for it to join…";
+  const response = await fetch("/api/scale/node", { method: "POST" });
+  const body = await response.json();
+  if (!response.ok) {
+    $("scale-note").textContent = body.message || "The node did not join.";
+    return;
+  }
+  $("scale-note").textContent = `${body.host} is ${body.state}. Reads now spread across secondaries. This is not sharding. The data is still one copy. Sharding is the Atlas story.`;
+  refreshLoad();
+});
+
+setInterval(refreshLoad, 1000);
+
+const drillUi = { mongo: { phase: "idle" }, oracle: { phase: "unknown" } };
+
+function paintDrill(body) {
+  drillUi.mongo = body.mongo || drillUi.mongo;
+  drillUi.oracle = body.oracle || drillUi.oracle;
+  const orders = body.orders;
+  if (orders && orders.accepted != null) {
+    $("orders-accepted").textContent = String(orders.accepted);
+    $("orders-synced").textContent = String(orders.synced);
+    $("orders-lost").textContent = String(orders.lost);
+    document.body.classList.toggle("lost", orders.lost !== 0);
+  }
+  const mongo = drillUi.mongo;
+  if (mongo.phase === "electing" && mongo.startedAt) {
+    $("election-timer").classList.remove("idle");
+    $("election-timer").textContent = `${((Date.now() - mongo.startedAt) / 1000).toFixed(1)}s`;
+    $("election-caption").textContent = `Electing a new primary. ${mongo.stopped || "The old primary"} is stopped.`;
+  } else if (mongo.electionMs != null) {
+    $("election-timer").classList.remove("idle");
+    $("election-timer").textContent = `${(mongo.electionMs / 1000).toFixed(1)}s`;
+    $("election-caption").textContent = mongo.newPrimary
+      ? `New primary ${mongo.newPrimary}. The app kept serving.`
+      : "Election finished.";
+  }
+  if (mongo.phase === "rejoining") {
+    $("election-caption").textContent = `${mongo.stopped} is rejoining the set.`;
+  }
+  $("mongo-reads").textContent = mongo.phase === "idle"
+    ? ""
+    : `Customer 360 reads during the election: ${mongo.readsOk || 0} served, ${mongo.readsFailed || 0} failed.`;
+  const oracle = drillUi.oracle;
+  const oracleLabel = {
+    up: "Oracle is up.",
+    down: "Oracle is down. Customer 360 is still answered from the ODL.",
+    starting: "Oracle is opening. Orders stay queued until it accepts SQL.",
+    unknown: "Checking Oracle.",
+  };
+  $("oracle-state").textContent = oracleLabel[oracle.phase] || oracle.phase;
+  $("oracle-reads").textContent = (oracle.phase === "down" || oracle.phase === "starting")
+    ? `Customer 360 reads while Oracle is away: ${oracle.readsOk || 0} served, ${oracle.readsFailed || 0} failed.`
+    : "";
+  const customer = body.customer || {};
+  $("drill-customer").textContent = customer.ok
+    ? `สุภา is on screen${customer.name ? `: ${customer.name}` : ""} · ${customer.ms} ms`
+    : "สุภา's document is not answering this instant.";
+}
+
+async function refreshDrill() {
+  try {
+    paintDrill(await getJson("/api/drills"));
+  } catch (error) {
+    $("orders-caption").textContent = error.message;
+  }
+}
+
+async function postDrill(path) {
+  const response = await fetch(path, { method: "POST" });
+  const body = await response.json();
+  if (!response.ok) {
+    $("orders-caption").textContent = body.message || "The drill did not run.";
+    return;
+  }
+  paintDrill(body);
+}
+
+$("btn-kill-primary").addEventListener("click", () => postDrill("/api/drills/kill-primary"));
+$("btn-restore-mongo").addEventListener("click", () => postDrill("/api/drills/restore-mongo"));
+$("btn-kill-oracle").addEventListener("click", () => postDrill("/api/drills/kill-oracle"));
+$("btn-restore-oracle").addEventListener("click", () => postDrill("/api/drills/restore-oracle"));
+
+setInterval(() => {
+  if (drillUi.mongo.phase === "electing" && drillUi.mongo.startedAt) {
+    $("election-timer").textContent = `${((Date.now() - drillUi.mongo.startedAt) / 1000).toFixed(1)}s`;
+  }
+}, 100);
+setInterval(refreshDrill, 700);
+
+$("hood-toggle").addEventListener("click", () => {
+  const on = document.body.classList.toggle("show-hood");
+  $("hood-toggle").setAttribute("aria-pressed", on ? "true" : "false");
+  $("hood-toggle").textContent = on ? "Hide the machinery" : "Under the hood";
+});
+
 showTab("read");
 freshId();
-loadSamples().then(() => search("สมชาย")).catch((error) => {
+loadSamples().then(() => search("สุภา")).catch((error) => {
   $("search-source").textContent = error.message;
 });

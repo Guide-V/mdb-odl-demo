@@ -33,7 +33,7 @@ MONGO_USER="${MONGO_USER:-admin}"
 MONGO_PASSWORD="${MONGO_PASSWORD:-admin}"
 ORACLE_CONTAINER="${ORACLE_CONTAINER:-telco-odl-oracle}"
 CONNECT_URL="${CONNECT_URL:-http://localhost:${CONNECT_PORT:-8083}}"
-MONGO_URI="mongodb://${MONGO_USER}:${MONGO_PASSWORD}@127.0.0.1:27017/?directConnection=true&authSource=admin"
+MONGO_URI="mongodb://${MONGO_USER}:${MONGO_PASSWORD}@127.0.0.1:27017/?authSource=admin"
 
 RAW_TABLES=(
   CP_ACCOUNT
@@ -53,6 +53,7 @@ usage() {
 Usage: ./scripts/demo.sh <command>
 
   up       Build and start the stack, then wait for the Oracle seed and the CDC snapshot
+           ./scripts/demo.sh up --lite   skips the promo-night load generator
   status   Containers, LogMiner, connector states, Oracle rows, and telco_raw counts
   sql      Open SQL*Plus as CPDB, or run one statement:
            ./scripts/demo.sh sql "SELECT COUNT(*) FROM cp_account;"
@@ -106,8 +107,24 @@ SELECT 'CP_BILL_PROFILE|' || TRIM(TO_CHAR(COUNT(*), 'FM999999999')) FROM cp_bill
 SELECT 'CP_ASSET_INSTANCE|' || TRIM(TO_CHAR(COUNT(*), 'FM999999999')) FROM cp_asset_instance;" | trim_lines
 }
 
+mongo_node() {
+  local host
+  for host in mongo1 mongo2 mongo3; do
+    if compose exec -T "$host" mongosh --quiet --eval 'quit(db.hello().ok ? 0 : 1)' >/dev/null 2>&1; then
+      echo "$host"
+      return 0
+    fi
+  done
+  return 1
+}
+
 mongo_eval() {
-  compose exec -T atlas mongosh "${MONGO_URI}" --quiet --eval "$1"
+  local host
+  host="$(mongo_node)" || {
+    echo "No MongoDB node is accepting connections." >&2
+    return 1
+  }
+  compose exec -T "$host" mongosh "${MONGO_URI}" --quiet --eval "$1"
 }
 
 mongo_counts() {
@@ -238,12 +255,60 @@ wait_snapshot() {
   return 1
 }
 
+ensure_mongot_password() {
+  local file="${ROOT}/mongo/secrets/mongot-password"
+  mkdir -p "${ROOT}/mongo/secrets"
+  if [ ! -s "${file}" ]; then
+    umask 077
+    head -c 24 /dev/urandom | base64 | tr -d '\n' > "${file}"
+    chmod 400 "${file}"
+    echo "Generated mongo/secrets/mongot-password (not committed)."
+  fi
+}
+
+# Pull only when the image is not already local, so a later offline `up` still works.
+ensure_cached_image() {
+  local image="$1"
+  if docker image inspect "${image}" >/dev/null 2>&1; then
+    echo "Image already cached: ${image}"
+    return 0
+  fi
+  echo "Pulling ${image} into the local cache."
+  docker pull "${image}"
+}
+
 cmd_up() {
-  echo "Starting the telco ODL stack (Oracle, Kafka, Connect, Atlas Local)."
-  compose up -d --build
+  local lite=0
+  local arg
+  for arg in "$@"; do
+    if [ "${arg}" = "--lite" ]; then lite=1; fi
+  done
+  if [ "${LITE:-0}" = "1" ]; then lite=1; fi
+  case "${MONGO_IMAGE:-}" in
+    ""|mongo:8.0|mongodb/mongodb-atlas-local*)
+      MONGO_IMAGE="mongodb/mongodb-community-server:8.3.18-ubuntu2204"
+      export MONGO_IMAGE
+      ;;
+  esac
+  MONGOT_IMAGE="${MONGOT_IMAGE:-mongodb/mongodb-community-search:1.79.1}"
+  export MONGOT_IMAGE
+  ensure_mongot_password
+  ensure_cached_image "${MONGO_IMAGE}"
+  ensure_cached_image "${MONGOT_IMAGE}"
+  local -a args=(up -d --build)
+  if [ "${lite}" = "1" ]; then
+    echo "Lite mode: starting without the load generator."
+  else
+    echo "Starting the telco ODL stack, including the promo-night load generator."
+    args=(--profile load up -d --build)
+  fi
+  if ! compose "${args[@]}"; then
+    echo "First start did not settle. Trying once more."
+    compose "${args[@]}"
+  fi
   wait_oracle || return 1
   wait_snapshot || return 1
-  echo "Stack is ready. Kafka UI is on http://localhost:${KAFKA_UI_PORT:-8080}"
+  echo "Stack is ready. UI is on http://localhost:${ODL_PORT:-3000}"
 }
 
 cmd_status() {
@@ -268,7 +333,7 @@ cmd_status() {
   if mongo_counts; then
     true
   else
-    echo "Atlas Local is not ready for counts."
+    echo "MongoDB is not ready for counts."
   fi
   echo
   echo "-- customer360 --"
@@ -288,7 +353,9 @@ cmd_sql() {
 
 cmd_mongo() {
   if [ "$#" -eq 0 ]; then
-    compose exec atlas mongosh "${MONGO_URI}"
+    local host
+    host="$(mongo_node)" || return 1
+    compose exec "$host" mongosh "${MONGO_URI}"
     return
   fi
   mongo_eval "$1"
@@ -325,7 +392,7 @@ cmd_oracle_up() {
 }
 
 cmd_reset() {
-  echo "Stopping the stack and deleting Oracle, Kafka, and Atlas volumes."
+  echo "Stopping the stack and deleting Oracle, Kafka, and MongoDB volumes."
   compose down -v --remove-orphans
 }
 

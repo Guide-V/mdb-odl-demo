@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildCustomer360, groupAccounts, rowFromRaw } from "../src/model.js";
+import { buildCustomer360, esimAddon, groupAccounts, rowFromRaw, withExtensions } from "../src/model.js";
 
 const rows = {
   accounts: [
@@ -89,6 +89,17 @@ test("rowFromRaw copies the primary key off _id", () => {
   assert.equal(row._id, undefined);
   const zip = rowFromRaw({ _id: { ZIPCODE: "10330" }, PROVINCE_EN: "Bangkok" });
   assert.equal(zip.ZIPCODE, "10330");
+});
+
+test("a projector rebuild keeps an eSIM field that Oracle does not have", () => {
+  const [rebuilt] = buildCustomer360(rows);
+  const addon = esimAddon(new Date("2026-12-11T10:00:00.000Z"));
+  const kept = withExtensions(rebuilt, { extensions: { esim5g: addon } });
+  assert.equal(kept.accountId, "CA1");
+  assert.deepEqual(kept.extensions.esim5g, addon);
+  assert.equal(withExtensions(rebuilt, {}), rebuilt);
+  assert.equal(addon.productName, "eSIM 5G add-on");
+  assert.equal(addon.iccid.startsWith("8966"), true);
 });
 
 test("a write-shaped row set matches the CDC-shaped row set", () => {

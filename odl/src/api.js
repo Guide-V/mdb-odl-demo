@@ -4,21 +4,27 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
-import { MongoClient } from "mongodb";
 import oracledb from "oracledb";
-import { buildCustomer360 } from "./model.js";
+import { mongoClient } from "./mongo.js";
+import { createDrills } from "./drills.js";
+import { addFourthMember } from "./scale.js";
+import { buildCustomer360, esimAddon, rowFromRaw } from "./model.js";
 import {
   ACCOUNT_SEQ_START, composeCreateRows, formatAccountNo, validateCreateAccount, RequestError,
 } from "./validate.js";
-import { legacyJoinSql, updateAssetSql } from "./legacysql.js";
+import {
+  accountTreeSql, addressTreeSql, assetTreeSql, billTreeSql, legacyJoinSql, linkTreeSql,
+  oracleConnectString, updateAssetSql, zipTreeSql,
+} from "./legacysql.js";
 import { ODL_DB, RAW_DB } from "./tables.js";
+import { nameSearchPipeline } from "./search.js";
 
 const uri = process.env.MONGODB_URI
   || "mongodb://admin:admin@127.0.0.1:27017/?directConnection=true&authSource=admin";
 const port = Number(process.env.PORT || 3000);
 const publicDir = process.env.PUBLIC_DIR || new URL("../public/", import.meta.url).pathname;
 
-const client = new MongoClient(uri);
+const client = mongoClient(uri);
 await client.connect();
 const raw = client.db(RAW_DB);
 const odl = client.db(ODL_DB);
@@ -50,7 +56,7 @@ async function withOracle(fn) {
   const connection = await oracledb.getConnection({
     user: "CPDB",
     password: process.env.CPDB_PASSWORD || "Cpdb26ai",
-    connectString: process.env.ORACLE_CONNECT_STRING || "oracle:1521/FREEPDB1",
+    connectString: oracleConnectString(),
   });
   try {
     return await fn(connection);
@@ -97,18 +103,8 @@ function summary(doc) {
 }
 
 async function searchCustomers(q) {
-  try {
-    const docs = await customer360.aggregate([
-      { $search: { index: "customer360_name_th", text: { query: q, path: "name" } } },
-      { $limit: 8 },
-    ]).toArray();
-    if (docs.length > 0) return { source: "search", customers: docs.map(summary) };
-  } catch (error) {
-    log(`search fallback: ${error.message}`);
-  }
-  const safe = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const docs = await customer360.find({ name: new RegExp(safe) }).limit(8).toArray();
-  return { source: "regex-fallback", customers: docs.map(summary) };
+  const docs = await customer360.aggregate(nameSearchPipeline(q)).toArray();
+  return { source: "search", customers: docs.map(summary) };
 }
 
 async function createAccount(body) {
@@ -160,6 +156,84 @@ async function createAccount(body) {
     await session.endSession();
   }
   return created;
+}
+
+const TABLE_QUERIES = [
+  ["CP_ACCOUNT", accountTreeSql],
+  ["CP_ADDRESS", addressTreeSql],
+  ["CP_ACCNT_ADDR", linkTreeSql],
+  ["CP_ZIPCODE", zipTreeSql],
+  ["CP_BILL_PROFILE", billTreeSql],
+  ["CP_ASSET_INSTANCE", assetTreeSql],
+];
+
+function plainRows(rows) {
+  return (rows || []).map((row) => {
+    const copy = {};
+    for (const [key, value] of Object.entries(row)) copy[key.toUpperCase()] = value;
+    return copy;
+  });
+}
+
+async function oracleTables(accountId) {
+  return withOracle(async (connection) => {
+    const rows = {};
+    for (const [name, sql] of TABLE_QUERIES) {
+      const result = await connection.execute(sql, { row_id: accountId }, { outFormat: oracledb.OUT_FORMAT_OBJECT });
+      rows[name] = plainRows(result.rows);
+    }
+    return { source: "oracle", rows };
+  });
+}
+
+async function rawTables(accountId) {
+  const accounts = (await raw.collection("CP_ACCOUNT").find({
+    $or: [{ "_id.ROW_ID": accountId }, { ROOT_ROW_ID: accountId }],
+  }).toArray()).map(rowFromRaw);
+  const accountIds = accounts.map((account) => account.ROW_ID);
+  const links = (await raw.collection("CP_ACCNT_ADDR").find({
+    ACCOUNT_ID: { $in: accountIds },
+  }).toArray()).map(rowFromRaw);
+  const addresses = (await raw.collection("CP_ADDRESS").find({
+    "_id.ROW_ID": { $in: links.map((link) => link.ADDRESS_ID) },
+  }).toArray()).map(rowFromRaw);
+  const zips = (await raw.collection("CP_ZIPCODE").find({
+    "_id.ZIPCODE": { $in: addresses.map((address) => address.ZIPCODE) },
+  }).toArray()).map(rowFromRaw);
+  const bills = (await raw.collection("CP_BILL_PROFILE").find({
+    ACCOUNT_ID: { $in: accountIds },
+  }).toArray()).map(rowFromRaw);
+  const serviceIds = accounts.filter((account) => account.ACCOUNT_TYPE === "Service").map((account) => account.ROW_ID);
+  const assets = (await raw.collection("CP_ASSET_INSTANCE").find({
+    SERVICE_ACCOUNT_ID: { $in: serviceIds },
+  }).toArray()).map(rowFromRaw);
+  const pick = (list, fields) => list.map((row) => {
+    const copy = {};
+    for (const field of fields) copy[field] = row[field] ?? null;
+    return copy;
+  });
+  return {
+    source: "telco_raw",
+    rows: {
+      CP_ACCOUNT: pick(accounts, ["ROW_ID", "ACCOUNT_TYPE", "ACCOUNT_NUM", "NAME", "STATUS_CD", "PARENT_ROW_ID"]),
+      CP_ADDRESS: pick(addresses, ["ROW_ID", "ADDR_LINE1", "SUBDISTRICT_TH", "DISTRICT_TH", "PROVINCE_TH", "ZIPCODE"]),
+      CP_ACCNT_ADDR: pick(links, ["ROW_ID", "ACCOUNT_ID", "ADDRESS_ID", "ADDR_TYPE_CD"]),
+      CP_ZIPCODE: pick(zips, ["ZIPCODE", "SUBDISTRICT_TH", "DISTRICT_TH", "PROVINCE_TH"]),
+      CP_BILL_PROFILE: pick(bills, ["ROW_ID", "ACCOUNT_ID", "BILL_CYCLE", "PAYMENT_METHOD", "BILL_LANG"]),
+      CP_ASSET_INSTANCE: pick(assets, ["ROW_ID", "SERVICE_ACCOUNT_ID", "MSISDN", "STATUS_CD", "PRODUCT_NAME"]),
+    },
+  };
+}
+
+async function customerTables(accountId) {
+  try {
+    return await oracleTables(accountId);
+  } catch (error) {
+    log(`oracle tables fallback: ${error.message}`);
+    const landed = await rawTables(accountId);
+    landed.warning = "Oracle is not answering. Showing the CDC landing zone.";
+    return landed;
+  }
 }
 
 async function legacyRows(accountId) {
@@ -242,11 +316,56 @@ async function serveStatic(res, urlPath) {
 
 await odl.createCollection("outbox").catch(() => {});
 await odl.createCollection("counters").catch(() => {});
+const highest = await customer360.find(
+  { accountNo: { $type: "string" } },
+  { projection: { accountNo: 1 } },
+).sort({ accountNo: -1 }).limit(1).next();
+let accountFloor = ACCOUNT_SEQ_START - 1;
+const highestSeq = Number(String(highest?.accountNo || "").slice(-11));
+if (Number.isFinite(highestSeq) && highestSeq > accountFloor) accountFloor = highestSeq;
 await counters.updateOne(
   { _id: "accountNum" },
-  { $setOnInsert: { seq: ACCOUNT_SEQ_START - 1 } },
+  { $max: { seq: accountFloor } },
   { upsert: true },
 );
+
+const drills = createDrills({
+  client,
+  probeUri: uri,
+  outbox,
+  oraclePing: async () => {
+    try {
+      await withOracle(async (connection) => {
+        await connection.execute("SELECT 1 FROM dual");
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+});
+
+async function proxyLoad(req, res) {
+  const base = process.env.LOADGEN_URL || "";
+  if (!base) {
+    send(res, 200, { enabled: false, mode: "lite", message: "Lite mode skips the load generator." });
+    return;
+  }
+  try {
+    const init = { method: req.method, headers: { "content-type": "application/json" } };
+    if (req.method !== "GET") init.body = JSON.stringify(await readJson(req));
+    const response = await fetch(`${base}${req.method === "GET" ? "/stats" : "/control"}`, init);
+    const body = await response.json();
+    send(res, response.status, body);
+  } catch (error) {
+    send(res, 200, {
+      enabled: false,
+      mode: "lite",
+      message: "The load generator is not running. Start without --lite to show peak night.",
+      detail: error.message,
+    });
+  }
+}
 
 const server = createServer(async (req, res) => {
   try {
@@ -286,11 +405,32 @@ const server = createServer(async (req, res) => {
       let legacy = [];
       const legacyStarted = Date.now();
       try { legacy = await legacyRows(doc._id); } catch (error) { legacy = [{ error: error.message }]; }
+      const tables = await customerTables(doc._id);
       send(res, 200, {
         customer: doc,
         legacy,
+        tables,
+        joinSql: legacyJoinSql,
         timings: { customerMs, legacyMs: Date.now() - legacyStarted },
       });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/customer360/addon") {
+      const body = await readJson(req);
+      const accountId = body.accountId;
+      if (!accountId) throw new RequestError(400, "EX5007", "accountId is required");
+      const addon = esimAddon();
+      const updated = await customer360.findOneAndUpdate(
+        { _id: accountId },
+        { $set: { "extensions.esim5g": addon } },
+        { returnDocument: "after" },
+      );
+      const doc = updated?.accountId ? updated : updated?.value;
+      if (!doc) {
+        send(res, 404, { message: "Customer was not found" });
+        return;
+      }
+      send(res, 200, { accountId, extensions: doc.extensions });
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/outbox") {
@@ -311,6 +451,46 @@ const server = createServer(async (req, res) => {
       send(res, 200, await timeline(url.searchParams.get("accountId")));
       return;
     }
+    if (req.method === "GET" && url.pathname === "/api/drills") {
+      send(res, 200, await drills.statusView());
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/drills/kill-primary") {
+      send(res, 200, await drills.killPrimary());
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/drills/restore-mongo") {
+      send(res, 200, await drills.restoreMongo());
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/drills/kill-oracle") {
+      send(res, 200, await drills.killOracle());
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/drills/restore-oracle") {
+      send(res, 200, await drills.restoreOracle());
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/scale/node") {
+      const added = await addFourthMember(client, uri);
+      let spread = null;
+      try {
+        const response = await fetch(`${process.env.LOADGEN_URL || ""}/control`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ running: true, target: "odl", spread: true }),
+        });
+        spread = await response.json();
+      } catch (error) {
+        spread = { enabled: false, mode: "lite", message: error.message };
+      }
+      send(res, 200, { ...added, load: spread });
+      return;
+    }
+    if ((req.method === "GET" || req.method === "POST") && url.pathname === "/api/load") {
+      await proxyLoad(req, res);
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/api/oracle/asset-status") {
       send(res, 200, await updateAsset(await readJson(req)));
       return;
@@ -321,6 +501,10 @@ const server = createServer(async (req, res) => {
     }
     send(res, 404, { message: "Not found" });
   } catch (error) {
+    if (error?.status === 409) {
+      send(res, 409, { message: error.message });
+      return;
+    }
     if (error instanceof RequestError || error?.body?.errorDetails) {
       send(res, error.status || 422, error.body);
       return;

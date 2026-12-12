@@ -19,6 +19,21 @@ function compareText(left, right) {
   return String(left ?? "").localeCompare(String(right ?? ""));
 }
 
+export function withExtensions(doc, previous) {
+  if (!doc || !previous?.extensions) return doc;
+  return { ...doc, extensions: previous.extensions };
+}
+
+export function esimAddon(now = new Date()) {
+  const stamp = now.toISOString().replace(/\D/g, "").slice(0, 14);
+  return {
+    productName: "eSIM 5G add-on",
+    status: "Active",
+    iccid: `8966${stamp}`.slice(0, 19),
+    addedAt: now.toISOString(),
+  };
+}
+
 export function rowFromRaw(doc) {
   if (!doc) return null;
   const id = doc._id && typeof doc._id === "object" ? doc._id : {};

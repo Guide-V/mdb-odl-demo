@@ -1,11 +1,11 @@
 // Claims outbox events with a lease and MERGEs them into Oracle CPDB.
 // Address, then account, then account-address link, in one transaction.
 
-import { MongoClient } from "mongodb";
 import oracledb from "oracledb";
+import { mongoClient } from "./mongo.js";
 import {
   ACCOUNT_COLUMNS, ADDRESS_COLUMNS, LINK_COLUMNS,
-  bindsFor, mergeAccountSql, mergeAddressSql, mergeLinkSql,
+  bindsFor, mergeAccountSql, mergeAddressSql, mergeLinkSql, oracleConnectString,
 } from "./legacysql.js";
 import { ODL_DB } from "./tables.js";
 
@@ -41,17 +41,19 @@ async function openOracle() {
   return oracledb.getConnection({
     user: "CPDB",
     password: process.env.CPDB_PASSWORD || "Cpdb26ai",
-    connectString: process.env.ORACLE_CONNECT_STRING || "oracle:1521/FREEPDB1",
+    connectString: oracleConnectString(),
   });
 }
 
 async function main() {
-  const client = new MongoClient(uri);
+  const client = mongoClient(uri, { maxPoolSize: 5 });
   await client.connect();
   const outbox = client.db(ODL_DB).collection("outbox");
   log("sync-back started");
   while (true) {
-    const claimed = await outbox.findOneAndUpdate(
+    let claimed;
+    try {
+      claimed = await outbox.findOneAndUpdate(
       {
         status: { $in: ["PENDING", "RETRYING"] },
         nextAttemptAt: { $lte: new Date() },
@@ -63,6 +65,11 @@ async function main() {
       },
       { sort: { createdAt: 1 }, returnDocument: "after" },
     );
+    } catch (error) {
+      log(`outbox read failed: ${error.message}`);
+      await sleep(1000);
+      continue;
+    }
     if (!claimed) {
       await sleep(pollMs);
       continue;

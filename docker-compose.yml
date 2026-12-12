@@ -1,5 +1,5 @@
 # Telco ODL laptop demo.
-# Oracle AI Database 26ai Free, Kafka (KRaft), Kafka Connect, Atlas Local.
+# Oracle AI Database 26ai Free, Kafka (KRaft), Kafka Connect, MongoDB replica set.
 
 name: telco-odl
 
@@ -23,7 +23,6 @@ services:
         condition: service_completed_successfully
     ports:
       - "${ORACLE_PORT:-1521}:1521"
-    mem_limit: 6g
     environment:
       ORACLE_PWD: ${ORACLE_PWD:-Oracle26ai}
       ORACLE_CHARACTERSET: AL32UTF8
@@ -38,7 +37,10 @@ services:
       # The scripts no-op once /opt/oracle/oradata/.telco-odl-init exists.
       - ./oracle/init:/opt/oracle/scripts/setup:ro
       - ./oracle/init:/opt/oracle/scripts/startup:ro
-    shm_size: "2gb"
+    # 4 GB plus 1 GB of shared memory fits a 16 GB laptop beside Kafka,
+    # Connect, and the MongoDB nodes. The Free image sizes the SGA from the cgroup.
+    shm_size: "1gb"
+    mem_limit: 4g
     healthcheck:
       test: ["CMD", "/opt/oracle/checkDBStatus.sh"]
       interval: 30s
@@ -62,14 +64,16 @@ services:
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_HEAP_OPTS: "-Xms256M -Xmx384M"
     volumes:
       - kafka-data:/kafka/data
+    mem_limit: 640m
     healthcheck:
-      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/9092'"]
+      test: ["CMD-SHELL", "/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
       interval: 10s
-      timeout: 5s
+      timeout: 15s
       retries: 30
-      start_period: 20s
+      start_period: 30s
 
   connect:
     build:
@@ -99,13 +103,14 @@ services:
       VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
       CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "true"
       CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "true"
-      HEAP_OPTS: -Xms256M -Xmx1G
+      HEAP_OPTS: -Xms256M -Xmx768M
+    mem_limit: 1280m
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8083/connector-plugins >/dev/null"]
       interval: 10s
       timeout: 5s
       retries: 40
-      start_period: 40s
+      start_period: 90s
 
   kafka-ui:
     image: ${KAFKA_UI_IMAGE:-kafbat/kafka-ui:latest}
@@ -118,27 +123,138 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
+    mem_limit: 512m
 
-  atlas:
-    image: ${ATLAS_IMAGE:-mongodb/mongodb-atlas-local:8.0}
-    hostname: atlas
+  # Community replica set plus one mongot. Search needs mongod 8.3 or later.
+  mongo-key:
+    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
+    user: "0:0"
+    volumes:
+      - mongo-key:/keyfile
+      - ./mongo/init-key.sh:/init-key.sh:ro
+    entrypoint: ["bash", "/init-key.sh"]
+    restart: "no"
+
+  # Existing data directories may be owned by the old image's uid. mongod runs as 1000.
+  mongo-data-perm:
+    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
+    user: "0:0"
+    depends_on:
+      mongo-key:
+        condition: service_completed_successfully
+    volumes:
+      - mongo1-data:/data/mongo1
+      - mongo2-data:/data/mongo2
+      - mongo3-data:/data/mongo3
+      - mongo-key:/keyfile
+    entrypoint: ["bash", "-lc"]
+    command: ["chown -R 1000:1000 /data/mongo1 /data/mongo2 /data/mongo3 /keyfile && chmod 400 /keyfile/mongo-keyfile || true"]
+    restart: "no"
+
+  mongo1:
+    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
+    hostname: mongo1
+    container_name: telco-odl-mongo1
+    user: "1000:1000"
+    depends_on:
+      mongo-data-perm:
+        condition: service_completed_successfully
+    command: ["mongod", "--config", "/etc/mongod.conf"]
     ports:
       - "${MONGO_PORT:-27017}:27017"
-    environment:
-      MONGODB_INITDB_ROOT_USERNAME: ${MONGO_USER:-admin}
-      MONGODB_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-admin}
     volumes:
-      - atlas-db:/data/db
-      - atlas-config:/data/configdb
-      - atlas-mongot:/data/mongot
+      - mongo1-data:/data/db
+      - mongo-key:/keyfile:ro
+      - ./mongo/mongod.conf:/etc/mongod.conf:ro
+    mem_limit: 512m
     healthcheck:
-      test:
-        - CMD-SHELL
-        - 'mongosh "mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@127.0.0.1:27017/?directConnection=true&authSource=admin" --quiet --eval "db.runCommand({ ping: 1 }).ok" | grep -q 1'
-      interval: 10s
-      timeout: 10s
-      retries: 30
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'quit(db.hello().ok ? 0 : 1)'"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 30s
+
+  mongo2:
+    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
+    hostname: mongo2
+    container_name: telco-odl-mongo2
+    user: "1000:1000"
+    depends_on:
+      mongo-data-perm:
+        condition: service_completed_successfully
+    command: ["mongod", "--config", "/etc/mongod.conf"]
+    volumes:
+      - mongo2-data:/data/db
+      - mongo-key:/keyfile:ro
+      - ./mongo/mongod.conf:/etc/mongod.conf:ro
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'quit(db.hello().ok ? 0 : 1)'"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 30s
+
+  mongo3:
+    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
+    hostname: mongo3
+    container_name: telco-odl-mongo3
+    user: "1000:1000"
+    depends_on:
+      mongo-data-perm:
+        condition: service_completed_successfully
+    command: ["mongod", "--config", "/etc/mongod.conf"]
+    volumes:
+      - mongo3-data:/data/db
+      - mongo-key:/keyfile:ro
+      - ./mongo/mongod.conf:/etc/mongod.conf:ro
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'quit(db.hello().ok ? 0 : 1)'"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 30s
+
+  mongo-init:
+    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
+    network_mode: "service:mongo1"
+    depends_on:
+      mongo1:
+        condition: service_started
+      mongo2:
+        condition: service_started
+      mongo3:
+        condition: service_started
+    environment:
+      MONGO_USER: ${MONGO_USER:-admin}
+      MONGO_PASSWORD: ${MONGO_PASSWORD:-admin}
+    volumes:
+      - ./mongo/init-replica.sh:/init/init-replica.sh:ro
+      - ./mongo/init-rs.js:/init/init-rs.js:ro
+      - ./mongo/secrets/mongot-password:/secrets/mongot-password:ro
+    entrypoint: ["bash", "/init/init-replica.sh"]
+    restart: "no"
+
+  mongot:
+    image: ${MONGOT_IMAGE:-mongodb/mongodb-community-search:1.79.1}
+    hostname: mongot
+    container_name: telco-odl-mongot
+    mem_limit: 512m
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+    volumes:
+      - mongot-data:/data/mongot
+      - ./mongo/mongot.conf:/mongot-on-prem/config.default.yml:ro
+      - ./mongo/secrets/mongot-password:/passwordFile:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://mongot:8080/health | grep -q SERVING"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
       start_period: 40s
+    restart: unless-stopped
 
   odl-init:
     build:
@@ -147,29 +263,35 @@ services:
     depends_on:
       connect:
         condition: service_healthy
-      atlas:
+      mongo-init:
+        condition: service_completed_successfully
+      mongot:
         condition: service_healthy
     environment:
       CONNECT_URL: http://connect:8083
-      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@atlas:27017/?directConnection=true&authSource=admin
+      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0&authSource=admin
       DBZ_PASSWORD: ${DBZ_PASSWORD:-Dbz26ai1}
       CONNECTORS_DIR: /opt/odl/connectors
     volumes:
       - ./connectors:/opt/odl/connectors:ro
       - ./odl/src:/opt/odl/src:ro
+    mem_limit: 384m
     restart: "no"
 
   projector:
     image: telco-odl-init:local
     command: ["node", "src/projector.js"]
     depends_on:
-      atlas:
+      mongo-init:
+        condition: service_completed_successfully
+      mongot:
         condition: service_healthy
     environment:
-      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@atlas:27017/?directConnection=true&authSource=admin
+      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0&authSource=admin
       PROJECTOR_BATCH_MS: "200"
     volumes:
       - ./odl/src:/opt/odl/src:ro
+    mem_limit: 384m
     restart: unless-stopped
 
   api:
@@ -178,37 +300,65 @@ services:
     ports:
       - "${ODL_PORT:-3000}:3000"
     environment:
-      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@atlas:27017/?directConnection=true&authSource=admin
+      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0&authSource=admin
       ORACLE_CONNECT_STRING: oracle:1521/FREEPDB1
       CPDB_PASSWORD: ${CPDB_PASSWORD:-Cpdb26ai}
       PORT: "3000"
       PUBLIC_DIR: /opt/odl/public
+      LOADGEN_URL: http://loadgen:3001
     volumes:
       - ./odl/src:/opt/odl/src:ro
       - ./odl/public:/opt/odl/public:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    mem_limit: 384m
     depends_on:
-      atlas:
-        condition: service_healthy
+      mongo-init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   syncback:
     image: telco-odl-init:local
     command: ["node", "src/syncback.js"]
     environment:
-      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@atlas:27017/?directConnection=true&authSource=admin
+      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0&authSource=admin
       ORACLE_CONNECT_STRING: oracle:1521/FREEPDB1
       CPDB_PASSWORD: ${CPDB_PASSWORD:-Cpdb26ai}
     volumes:
       - ./odl/src:/opt/odl/src:ro
+    mem_limit: 384m
     depends_on:
-      atlas:
-        condition: service_healthy
+      mongo-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Promo-night reads. Skip with `./scripts/demo.sh up --lite`.
+  loadgen:
+    profiles: ["load"]
+    image: telco-odl-init:local
+    command: ["node", "src/loadgen.js"]
+    mem_limit: 256m
+    environment:
+      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0&authSource=admin
+      ORACLE_CONNECT_STRING: oracle:1521/FREEPDB1
+      CPDB_PASSWORD: ${CPDB_PASSWORD:-Cpdb26ai}
+      SEED_ACCOUNTS: ${SEED_ACCOUNTS:-20000}
+      LOAD_CONCURRENCY: ${LOAD_CONCURRENCY:-8}
+      ORACLE_CONTAINER: ${ORACLE_CONTAINER:-telco-odl-oracle}
+      LOAD_PORT: "3001"
+    volumes:
+      - ./odl/src:/opt/odl/src:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:
   oracle-data:
     name: telco-odl-oracle-data
   kafka-data:
-  atlas-db:
-  atlas-config:
-  atlas-mongot:
+  mongo-key:
+  mongo1-data:
+  mongo2-data:
+  mongo3-data:
+  mongot-data:
