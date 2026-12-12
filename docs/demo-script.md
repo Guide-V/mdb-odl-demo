@@ -4,7 +4,7 @@ Audience: a telco's architects, and the business analysts who feel the pain befo
 
 The screen is split. **Left:** สุภา's phone, the self-care app **โคม** (an invented brand). **Right:** "What's happening behind her phone", the machinery. Thai is the default. The EN toggle is on the phone, for the room.
 
-Persona: **สุภา นาคินทร์**, customer account `CA00000020`. She is already in the seed. She has a billing account and two mobile lines. Stay with her for every act.
+Persona: **สุภา นาคินทร์**, customer account `CA00000020`. She is already in the seed. Her main line is 5G Max, she has a Family Share line, and account 20 also has fibre. Stay with her for every act.
 
 Time: about 15 minutes live. The short recording is the same path with the waits cut.
 
@@ -20,7 +20,7 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 **Say.** "This is สุภา. She is not in a workshop. She is checking her phone before work. The app is called โคม. We made the name up. What she can see is her plan, what is left of her data and her minutes, the bill, and her lines."
 
-**Tap, on the phone.** Home is already open. Point at the plan, the two meters, the bill amount, and the two numbers.
+**Tap, on the phone.** Home is already open. Point at the plan, the data and voice meters, the bill amount, and her lines.
 
 **Say.** "Every one of those reads is her Customer 360 document. One read. The app did not join six tables to draw this."
 
