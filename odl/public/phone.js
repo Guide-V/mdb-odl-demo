@@ -473,9 +473,11 @@ async function refresh() {
   }, 700);
   let follow = false;
   try {
+    const started = performance.now();
     const response = await fetch(`/api/app/home?id=${PERSONA}`);
     if (!response.ok) throw new Error("home");
     const body = await response.json();
+    reportPhone(Math.max(1, Math.round(performance.now() - started)));
     if (gen !== refreshGen) {
       follow = true;
       return;
@@ -516,6 +518,15 @@ async function loadCatalog() {
   }
 }
 
+function reportPhone(ms) {
+  const body = JSON.stringify({ ms });
+  fetch("/api/app/seen", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  }).catch(() => {});
+}
+
 async function claimPromo() {
   const button = document.getElementById("phone-promo");
   if (button) button.disabled = true;
@@ -528,7 +539,9 @@ async function claimPromo() {
     });
     const body = await response.json();
     if (!response.ok) throw new Error(body.message || "promo");
-    phone.promo = { offer: body.offer, clientMs: Math.max(1, Math.round(performance.now() - started)), serverMs: body.ms };
+    const clientMs = Math.max(1, Math.round(performance.now() - started));
+    phone.promo = { offer: body.offer, clientMs, serverMs: body.ms };
+    reportPhone(clientMs);
     phone.retry = false;
   } catch {
     phone.retry = true;

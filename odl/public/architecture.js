@@ -1,0 +1,238 @@
+// Live architecture diagram. The picture is a rendering of /api/architecture.
+// Dots are added only while that payload says the path is actually moving.
+
+const NS = "http://www.w3.org/2000/svg";
+
+const EDGES = {
+  phoneRead: "M 214 70 C 250 70, 270 108, 300 118",
+  agentRead: "M 214 178 C 250 178, 270 150, 300 148",
+  read: "M 500 128 C 540 128, 555 110, 580 110",
+  search: "M 400 180 C 400 250, 500 330, 580 340",
+  cdc: "M 490 400 C 700 400, 900 340, 900 270 L 900 250",
+  writeback: "M 580 230 L 230 230 L 230 430 L 280 430",
+};
+
+function svg(name, attrs = {}) {
+  const node = document.createElementNS(NS, name);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  return node;
+}
+
+function label(text, x, y, className) {
+  const node = svg("text", { x, y, class: className || "" });
+  node.textContent = text;
+  return node;
+}
+
+function buildSvg() {
+  const root = svg("svg", {
+    viewBox: "0 0 1040 540",
+    role: "img",
+    "aria-label": "Live architecture of the operational data layer",
+  });
+  root.id = "arch-svg";
+  const defs = svg("defs");
+  defs.append(svg("marker", {
+    id: "arch-arrow",
+    viewBox: "0 0 10 10",
+    refX: "8",
+    refY: "5",
+    markerWidth: "7",
+    markerHeight: "7",
+    orient: "auto-start-reverse",
+  }));
+  defs.firstChild.append(svg("path", { d: "M 0 0 L 10 5 L 0 10 z", fill: "#5e6b65" }));
+  root.append(defs);
+
+  for (const [name, d] of Object.entries(EDGES)) {
+    const group = svg("g", { "data-edge": name });
+    const path = svg("path", {
+      id: `edge-${name}`,
+      d,
+      class: "arch-edge",
+      "marker-end": "url(#arch-arrow)",
+    });
+    group.append(path, svg("g", { "data-dots": `edge-${name}` }));
+    root.append(group);
+  }
+
+  root.append(box("phone", 24, 28, 190, 84, "โคม", "Self-care app"));
+  root.append(box("agent", 24, 148, 190, 84, "Call centre", "Same Customer 360"));
+  root.append(box("api", 300, 78, 200, 112, "ODL service", "Reads and the outbox"));
+  root.append(cluster());
+  root.append(box("mongot", 580, 300, 210, 86, "mongot", "lucene.thai"));
+  root.append(box("oracle", 280, 370, 270, 130, "Oracle CustomerProfileDB", "System of record"));
+  root.append(label("", 214, 58, "arch-edge-label phone-label"));
+  root.append(label("", 214, 198, "arch-edge-label agent-label"));
+  root.append(label("CDC", 760, 388, "arch-edge-label cdc-label"));
+  root.append(label("Outbox", 250, 218, "arch-edge-label write-label"));
+  root.append(label("", 620, 292, "arch-edge-label election-label"));
+  root.append(label("", 300, 512, "arch-edge-label lost-label"));
+  return root;
+}
+
+function box(id, x, y, w, h, title, sub) {
+  const group = svg("g", { id: `node-${id}`, class: "arch-node", transform: `translate(${x} ${y})` });
+  group.append(svg("rect", { width: w, height: h, rx: "12" }));
+  group.append(label(title, 14, 28, "arch-title"));
+  group.append(label(sub, 14, 48, "arch-sub"));
+  const extra = label("", 14, 70, "arch-extra");
+  extra.setAttribute("data-extra", id);
+  group.append(extra);
+  return group;
+}
+
+function cluster() {
+  const group = svg("g", { id: "node-mongo", class: "arch-node cluster", transform: "translate(580 20)" });
+  group.append(svg("rect", { width: "436", height: "250", rx: "14" }));
+  group.append(label("MongoDB replica set", 16, 28, "arch-title"));
+  const members = svg("g", { id: "arch-members" });
+  group.append(members);
+  return group;
+}
+
+function setText(selector, text) {
+  const node = document.querySelector(selector);
+  if (node && node.textContent !== text) node.textContent = text;
+}
+
+function setFlow(name, flowing, extraClass) {
+  const path = document.getElementById(`edge-${name}`);
+  if (!path) return;
+  path.classList.toggle("flowing", Boolean(flowing));
+  path.classList.toggle("waiting", extraClass === "waiting");
+  path.classList.toggle("lit", extraClass === "lit");
+  const dots = document.querySelector(`[data-dots="edge-${name}"]`);
+  if (!dots) return;
+  if (!flowing) {
+    dots.replaceChildren();
+    return;
+  }
+  if (dots.childElementCount > 0) return;
+  for (const begin of ["0s", "0.7s"]) {
+    const circle = svg("circle", { r: "4.5", class: "arch-dot" });
+    const motion = svg("animateMotion", { dur: "1.5s", repeatCount: "indefinite", begin });
+    motion.append(svg("mpath", { href: `#edge-${name}` }));
+    circle.append(motion);
+    dots.append(circle);
+  }
+}
+
+function memberLabel(state) {
+  return {
+    SECONDARY: "Secondary",
+    DOWN: "Down",
+    STARTUP: "Starting",
+    STARTUP2: "Starting",
+    RECOVERING: "Catching up",
+    PRIMARY: "Primary",
+  }[state] || state;
+}
+
+function cdcLabel(cdc) {
+  if (cdc.flowing) return "CDC · just now";
+  if (cdc.ageMs == null || cdc.ageMs < 0) return "CDC quiet";
+  const seconds = Math.round(cdc.ageMs / 1000);
+  if (seconds < 90) return `CDC quiet · ${Math.max(1, seconds)}s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 90) return `CDC quiet · ${minutes}m`;
+  return `CDC quiet · ${Math.round(minutes / 60)}h`;
+}
+
+function memberPill(member) {
+  const slot = { mongo1: [16, 52], mongo2: [226, 52], mongo3: [16, 140], mongo4: [226, 140] }[member.id];
+  if (!slot) return null;
+  const group = svg("g", {
+    class: `member${member.primary ? " primary" : ""}${member.health === 0 ? " down" : ""}`,
+    transform: `translate(${slot[0]} ${slot[1]})`,
+  });
+  group.append(svg("rect", { width: "190", height: "72", rx: "10" }));
+  group.append(label(member.id, 12, 24, "arch-title"));
+  const state = member.primary ? "Primary" : memberLabel(member.state);
+  group.append(label(state, 12, 44, "arch-sub"));
+  const reads = member.reads ? `${member.reads} reads` : "";
+  group.append(label(reads, 12, 62, "arch-extra"));
+  return group;
+}
+
+function paint(view) {
+  const mount = document.getElementById("arch-mount");
+  if (!mount) return;
+  if (!mount.querySelector("#arch-svg")) mount.append(buildSvg());
+
+  const phone = view.edges.phoneRead;
+  const agent = view.edges.agentRead;
+  setFlow("phoneRead", phone.flowing);
+  setFlow("agentRead", agent.flowing);
+  setFlow("read", phone.flowing || agent.flowing || (view.load.running && view.load.target === "odl"));
+  setFlow("search", view.edges.search.lit, view.edges.search.lit ? "lit" : "");
+  setFlow("cdc", view.edges.cdc.flowing);
+  setFlow("writeback", false, view.edges.writeback.tone === "waiting" ? "waiting" : "");
+
+  setText(".phone-label", phone.flowing ? (phone.ms == null ? "reading" : `${phone.ms} ms`) : "");
+  setText(".agent-label", agent.flowing ? "reading" : "");
+  const cdc = view.edges.cdc;
+  setText(".cdc-label", cdcLabel(cdc));
+  const back = view.edges.writeback;
+  setText(".write-label", back.tone === "waiting"
+    ? `Outbox · ${back.retrying + back.pending} waiting`
+    : "Outbox · in sync");
+
+  const oracle = document.getElementById("node-oracle");
+  oracle.classList.toggle("hot", view.oracle.hot);
+  oracle.classList.toggle("down", view.oracle.phase === "down" || view.oracle.phase === "starting");
+  const cpu = view.oracle.cpu == null ? "" : `${Math.round(view.oracle.cpu)}% CPU`;
+  const phase = view.oracle.phase === "down"
+    ? "Down · still the system of record"
+    : (view.oracle.phase === "starting" ? "Opening" : (view.oracle.hot ? "Serving the spike" : "Up"));
+  setText("#node-oracle [data-extra]", [phase, cpu].filter(Boolean).join(" · "));
+
+  document.getElementById("node-mongot").classList.toggle("lit", view.edges.search.lit);
+  setText("#node-mongot [data-extra]", view.edges.search.lit ? "Search in flight" : "");
+
+  const members = document.getElementById("arch-members");
+  const signature = JSON.stringify(view.members);
+  if (members.dataset.signature !== signature) {
+    members.dataset.signature = signature;
+    members.replaceChildren(...view.members.map(memberPill).filter(Boolean));
+  }
+
+  let election = "";
+  if (view.mongo.electing && view.mongo.startedAt) {
+    election = `Electing · ${((Date.now() - view.mongo.startedAt) / 1000).toFixed(1)}s`;
+  } else if (view.mongo.showElection && view.mongo.electionMs != null) {
+    election = `Election ${(view.mongo.electionMs / 1000).toFixed(1)}s · primary ${view.mongo.primary || view.mongo.newPrimary || ""}`;
+  } else if (view.mongo.primary) {
+    election = `Primary ${view.mongo.primary}`;
+  }
+  setText(".election-label", election.trim());
+
+  const lost = document.querySelector(".lost-label");
+  lost.textContent = `${view.orders.lost} lost`;
+  lost.classList.toggle("bad", view.orders.lost !== 0);
+
+  const caption = document.getElementById("arch-caption");
+  if (caption) {
+    if (!view.load.enabled) caption.textContent = "Lite mode: the promo spike is not running. The phone and the outbox still are.";
+    else if (view.oracle.hot) caption.textContent = "The spike is on Oracle. Her read is still the document.";
+    else if (view.oracle.phase === "down") caption.textContent = "CustomerProfileDB is down. Writes wait in the outbox. They are not lost.";
+    else caption.textContent = "Dots move only when a request, a search, or a CDC batch actually happened.";
+  }
+}
+
+async function refreshArchitecture() {
+  const panel = document.getElementById("panel-arch");
+  if (!panel || panel.hidden) return;
+  try {
+    const response = await fetch("/api/architecture");
+    if (!response.ok) return;
+    paint(await response.json());
+  } catch {
+    // The next poll tries again. The phone on the left is independent.
+  }
+}
+
+document.getElementById("tab-arch")?.addEventListener("click", () => {
+  setTimeout(refreshArchitecture, 0);
+});
+setInterval(refreshArchitecture, 700);

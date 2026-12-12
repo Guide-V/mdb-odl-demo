@@ -128,6 +128,28 @@ body.layout-ops .stage { grid-template-columns: 1fr; }
 .tile button:disabled { background: #d5ddd8; color: #3d4a44; cursor: default; }
 .fresh-tile h3 { padding-right: 52px; }
 
+.arch-sheet { overflow: hidden; }
+#arch-svg { width: 100%; height: auto; display: block; background: #f6f1e6; border-radius: 12px; }
+.arch-node rect { fill: #fffdf8; stroke: #d9d0c0; stroke-width: 1.5; }
+.arch-node.cluster > rect { fill: #f3f7f4; }
+.arch-title { font-size: 15px; font-weight: 700; fill: #14211c; }
+.arch-sub, .arch-extra { font-size: 12px; fill: #5e6b65; }
+.arch-edge { fill: none; stroke: #c8bfb0; stroke-width: 1.6; }
+.arch-edge.flowing { stroke: #1c6b44; }
+.arch-edge.waiting { stroke: #8e2e2e; stroke-dasharray: 7 5; }
+.arch-edge.lit { stroke: #a8642a; stroke-width: 2.4; }
+.arch-dot { fill: #1c6b44; }
+.arch-edge-label { font-size: 12px; fill: #3d4a44; font-weight: 650; }
+.lost-label { font-size: 16px; font-weight: 750; fill: #1c6b44; }
+.lost-label.bad { fill: #8e2e2e; }
+#node-oracle.hot rect { fill: #f6d2c2; stroke: #a8642a; }
+#node-oracle.down rect { fill: #f8ecec; stroke: #8e2e2e; }
+#node-mongot.lit rect { fill: #f8ecd3; stroke: #a8642a; }
+.member rect { fill: #fff; stroke: #d9d0c0; }
+.member.primary rect { stroke: #a8642a; stroke-width: 2.5; }
+.member.down { opacity: 0.45; }
+.arch-fair { margin-top: 10px; }
+
 main { padding: 0 28px 28px; }
 .panel { display: grid; gap: 16px; }
 .panel[hidden] { display: none !important; }
@@ -319,7 +341,7 @@ td.dup { color: var(--dup); }
 
 .device {
   width: 390px;
-  height: min(760px, calc(100vh - 140px));
+  height: min(720px, calc(100vh - 168px));
   background: #14120f;
   border-radius: 40px;
   padding: 10px;
