@@ -104,10 +104,10 @@ curl -sf "$BASE/api/samples" | jq -e 'map(.accountId) | index("CA00000001") != n
 echo "ok: samples"
 
 require_search "สมชาย" "สมชาย" "name search สมชาย"
-require_search "สุภา" "สุภา" "name search สุภา"
+require_search "อัง" "อัง" "name search อัง"
 
 read="$(curl -sf "$BASE/api/customer360?id=CA00000020")"
-[[ "$(jq -r '.customer.name' <<<"$read")" == "สุภา นาคินทร์" ]] || fail "unexpected customer name"
+[[ "$(jq -r '.customer.name' <<<"$read")" == "อัง นาคินทร์" ]] || fail "unexpected customer name"
 [[ "$(jq -r '.legacy | length' <<<"$read")" -ge 2 ]] || fail "legacy join returned fewer than 2 rows"
 [[ "$(jq -r '.timings.customerMs' <<<"$read")" =~ ^[0-9]+$ ]] || fail "missing customer timing"
 echo "ok: legacy join and Customer 360 for CA00000020"
@@ -115,13 +115,13 @@ echo "ok: legacy join and Customer 360 for CA00000020"
 echo "== self-care app =="
 home="$(curl -sf "$BASE/api/app/home?id=CA00000020")"
 [[ "$(jq -r '.source' <<<"$home")" == "customer360" ]] || fail "home did not come from Customer 360"
-[[ "$(jq -r '.care.name' <<<"$home")" == "สุภา นาคินทร์" ]] || fail "home name"
+[[ "$(jq -r '.care.name' <<<"$home")" == "อัง นาคินทร์" ]] || fail "home name"
 [[ -n "$(jq -r '.care.plan.name' <<<"$home")" ]] || fail "home plan"
 [[ "$(jq -r '.care.lines | length' <<<"$home")" -ge 2 ]] || fail "home lines"
 [[ "$(jq -r '.care.bill.amountThb' <<<"$home")" -gt 0 ]] || fail "home bill"
 [[ "$(jq -r '.care.balanceThb' <<<"$home")" -ge 0 ]] || fail "home balance"
 [[ "$(jq -r '.care.data.remainingMb' <<<"$home")" -ge 0 ]] || fail "home data"
-echo "ok: self-care home for สุภา"
+echo "ok: self-care home for อัง"
 
 require_plan() {
   local start=${SECONDS} body=""
@@ -148,14 +148,14 @@ agent="$(curl -sf "$BASE/api/agent/customer?id=CA00000020")"
 [[ "$(jq -r '.care.name' <<<"$agent")" == "$(jq -r '.care.name' <<<"$home")" ]] || fail "agent and app disagree on the name"
 [[ "$(jq -r '.care.plan.name' <<<"$agent")" == "$(jq -r '.care.plan.name' <<<"$home")" ]] || fail "agent and app disagree on the plan"
 [[ "$(jq -r '.source' <<<"$agent")" == "search" || "$(jq -r '.source' <<<"$agent")" == "customer360" ]] || fail "agent source"
-agent_search="$(curl -sf --get "$BASE/api/agent/search" --data-urlencode "q=สุภา")"
+agent_search="$(curl -sf --get "$BASE/api/agent/search" --data-urlencode "q=อัง")"
 [[ "$(jq -r '.source' <<<"$agent_search")" == "search" ]] || fail "agent search did not use Atlas Search"
 jq -e '[.customers[].accountId] | index("CA00000020") != null' <<<"$agent_search" >/dev/null \
-  || fail "agent search missed สุภา"
-echo "ok: agent view matches the app for สุภา"
+  || fail "agent search missed อัง"
+echo "ok: agent view matches the app for อัง"
 [[ "$(jq -r '.tables.source' <<<"$read")" == "oracle" ]] || fail "side-by-side tables did not come from Oracle"
-[[ "$(jq -r '.tables.rows.CP_ACCOUNT | length' <<<"$read")" -ge 3 ]] || fail "expected สุภา's account tree"
-[[ "$(jq -r '.tables.rows.CP_ASSET_INSTANCE | length' <<<"$read")" -ge 1 ]] || fail "expected สุภา's lines"
+[[ "$(jq -r '.tables.rows.CP_ACCOUNT | length' <<<"$read")" -ge 3 ]] || fail "expected อัง's account tree"
+[[ "$(jq -r '.tables.rows.CP_ASSET_INSTANCE | length' <<<"$read")" -ge 1 ]] || fail "expected อัง's lines"
 [[ "$(jq -r '.joinSql' <<<"$read")" == *"cp_zipcode"* ]] || fail "join SQL missing"
 echo "ok: Oracle tables beside the join"
 
@@ -281,7 +281,7 @@ for _ in $(seq 1 50); do
 done
 [[ "$election" =~ ^[0-9]+$ ]] || fail "primary election did not finish"
 name="$(curl -sf --max-time 20 "$BASE/api/customer360?id=CA00000020" | jq -r '.customer.name')"
-[[ "$name" == "สุภา นาคินทร์" ]] || fail "Customer 360 missed สุภา during failover"
+[[ "$name" == "อัง นาคินทร์" ]] || fail "Customer 360 missed อัง during failover"
 curl -sf -X POST "$BASE/api/drills/restore-mongo" >/dev/null || fail "restore mongo failed"
 lost="$(curl -sf "$BASE/api/drills" | jq -r '.orders.lost')"
 [[ "$lost" == "0" ]] || fail "lost $lost after the primary drill"
@@ -293,14 +293,14 @@ primary="$(jq -r '.mongo.primary' "$WORK/arch.json")"
 jq -e --arg id "$primary" '.members[] | select(.id == $id and .primary == true)' "$WORK/arch.json" >/dev/null \
   || fail "architecture primary marker missing"
 echo "ok: architecture primary $primary after election ${election}ms"
-require_search "สุภา" "สุภา" "search after primary election"
+require_search "อัง" "อัง" "search after primary election"
 
 curl -sf -X POST "$BASE/api/drills/kill-oracle" >/dev/null || fail "kill oracle failed"
 sleep 1
 name="$(curl -sf --max-time 20 "$BASE/api/customer360?id=CA00000020" | jq -r '.customer.name')"
-[[ "$name" == "สุภา นาคินทร์" ]] || fail "Customer 360 missed สุภา while Oracle was down"
+[[ "$name" == "อัง นาคินทร์" ]] || fail "Customer 360 missed อัง while Oracle was down"
 home_down="$(curl -sf --max-time 20 "$BASE/api/app/home?id=CA00000020")"
-[[ "$(jq -r '.care.name' <<<"$home_down")" == "สุภา นาคินทร์" ]] || fail "self-care home missed สุภา while Oracle was down"
+[[ "$(jq -r '.care.name' <<<"$home_down")" == "อัง นาคินทร์" ]] || fail "self-care home missed อัง while Oracle was down"
 [[ "$(jq -r '.care.balanceThb' <<<"$home_down")" -ge 0 ]] || fail "balance missing while Oracle was down"
 status="$(code_of POST /customer-account/v3/customer/accounts \
   "{\"activity\":\"Prospect\",\"idCardNum\":\"$(python3 - <<'PY'
@@ -399,9 +399,9 @@ sudo -n iptables-legacy -I DOCKER-USER 1 -i br-+ ! -o br-+ -j REJECT
 if curl -sf --max-time 5 https://example.com >/dev/null; then
   fail "host could still reach the internet"
 fi
-curl -sf --max-time 15 "$BASE/api/customer360?id=CA00000020" | jq -e '.customer.name == "สุภา นาคินทร์"' >/dev/null \
+curl -sf --max-time 15 "$BASE/api/customer360?id=CA00000020" | jq -e '.customer.name == "อัง นาคินทร์"' >/dev/null \
   || fail "Customer 360 failed with egress blocked"
-curl -sf --max-time 15 "$BASE/api/app/home?id=CA00000020" | jq -e '.care.name == "สุภา นาคินทร์" and .source == "customer360"' >/dev/null \
+curl -sf --max-time 15 "$BASE/api/app/home?id=CA00000020" | jq -e '.care.name == "อัง นาคินทร์" and .source == "customer360"' >/dev/null \
   || fail "self-care home failed with egress blocked"
 curl -sf --max-time 15 --get "$BASE/api/app/search" --data-urlencode "q=แพ็กเกจ" \
   | jq -e '.source == "search" and ([.results[] | select(.kind == "plan")] | length > 0)' >/dev/null \

@@ -56,7 +56,7 @@ function buildSvg() {
     root.append(group);
   }
 
-  root.append(box("phone", 24, 28, 190, 84, "โคม", "Self-care app"));
+  root.append(box("phone", 24, 28, 190, 84, "MyTelco", "Self-care app"));
   root.append(box("agent", 24, 148, 190, 84, "Call centre", "Same Customer 360"));
   root.append(box("api", 300, 78, 200, 112, "ODL service", "Reads and the outbox"));
   root.append(cluster());

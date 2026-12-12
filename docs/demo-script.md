@@ -2,9 +2,9 @@
 
 Audience: a telco's architects, and the business analysts who feel the pain before they see a diagram.
 
-The screen is split. **Left:** สุภา's phone, the self-care app **โคม** (an invented brand). **Right:** "What's happening behind her phone", the machinery. Thai is the default. The EN toggle is on the phone, for the room.
+The screen is split. **Left:** อัง's phone, the self-care app **MyTelco** (an invented brand). **Right:** "What's happening behind her phone", the machinery. Thai is the default. The EN toggle is on the phone, for the room.
 
-Persona: **สุภา นาคินทร์**, customer account `CA00000020`. She is already in the seed. Her main line is 5G Max, she has a Family Share line, and account 20 also has fibre. Stay with her for every act.
+Persona: **อัง นาคินทร์**, customer account `CA00000020`. She is already in the seed. Her main line is 5G Max, she has a Family Share line, and account 20 also has fibre. Stay with her for every act.
 
 Time: about 15 minutes live. The short recording is the same path with the waits cut.
 
@@ -20,7 +20,7 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 ## Act 1 — Her morning
 
-**Say.** "This is สุภา. She is not in a workshop. She is checking her phone before work. The app is called โคม. We made the name up. What she can see is her plan, what is left of her data and her minutes, the bill, and her lines."
+**Say.** "This is อัง. She is not in a workshop. She is checking her phone before work. The app is called MyTelco. We made the name up. What she can see is her plan, what is left of her data and her minutes, the bill, and her lines."
 
 **Tap, on the phone.** Home is already open. Point at the plan, the data and voice meters, the bill amount, and her lines.
 
@@ -40,7 +40,7 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 ## Act 2 — The agent has the same person
 
-**Click, on the right.** *Call centre*. The box already says `สุภา`. Press Search. Open her.
+**Click, on the right.** *Call centre*. The box already says `อัง`. Press Search. Open her.
 
 **Say.** "The agent did not get a different database. Thai search, then the same Customer 360 document the phone is holding. Watch the phone while I stay on this card."
 
@@ -56,7 +56,7 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 **Click, on the right.** *Peak night*. Press **Start the spike**. Leave the reads on Oracle. Then open **Architecture** and leave it up.
 
-**Say.** "It is 8pm. The promo is live. Every refresh in the country is สุภา's screen, thousands of times, and tonight those reads are still on the 8-join. Watch Oracle's CPU."
+**Say.** "It is 8pm. The promo is live. Every refresh in the country is อัง's screen, thousands of times, and tonight those reads are still on the 8-join. Watch Oracle's CPU."
 
 **Tap, on the phone.** Home, then **กดรับโปร** / Claim promo.
 
@@ -112,7 +112,7 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 ## Act 6 — A tile with no release
 
-**Click, on the right.** *What the agent sees*. สุภา should already be open. Press **Add eSIM / 5G add-on**.
+**Click, on the right.** *What the agent sees*. อัง should already be open. Press **Add eSIM / 5G add-on**.
 
 **Say.** "That field was not in the model this morning. I did not ship an app release, and Oracle did not get an ALTER TABLE."
 

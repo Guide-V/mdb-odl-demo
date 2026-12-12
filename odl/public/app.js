@@ -591,8 +591,8 @@ function paintDrill(body) {
     : "";
   const customer = body.customer || {};
   $("drill-customer").textContent = customer.ok
-    ? `สุภา is on screen${customer.name ? `: ${customer.name}` : ""} · ${customer.ms} ms`
-    : "สุภา's document is not answering this instant.";
+    ? `อัง is on screen${customer.name ? `: ${customer.name}` : ""} · ${customer.ms} ms`
+    : "อัง's document is not answering this instant.";
 }
 
 async function refreshDrill() {
@@ -726,6 +726,6 @@ setInterval(refreshAgent, 1000);
 
 showTab("read");
 freshId();
-loadSamples().then(() => Promise.all([search("สุภา"), agentSearch("สุภา")])).catch((error) => {
+loadSamples().then(() => Promise.all([search("อัง"), agentSearch("อัง")])).catch((error) => {
   $("search-source").textContent = error.message;
 });
