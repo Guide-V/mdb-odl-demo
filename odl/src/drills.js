@@ -53,6 +53,7 @@ export function createDrills({ client, probeUri, outbox, oraclePing }) {
           const hello = await watcher.db("admin").command({ hello: 1 });
           if (hello.primary && hello.primary !== stoppedHost) {
             mongo.electionMs = Date.now() - startedAt;
+            mongo.finishedAt = Date.now();
             mongo.newPrimary = hello.primary;
             mongo.phase = "serving";
             return;

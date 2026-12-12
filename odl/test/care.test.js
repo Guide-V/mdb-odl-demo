@@ -10,16 +10,16 @@ const doc = buildCustomer360({
   accounts: [
     {
       ROW_ID: "CA1", ACCOUNT_NUM: "42100000000001", ACCOUNT_TYPE: "Customer",
-      PARENT_ROW_ID: null, ROOT_ROW_ID: "CA1", NAME: "สุภา นาคินทร์",
+      PARENT_ROW_ID: null, ROOT_ROW_ID: "CA1", NAME: "อัง นาคินทร์",
       NATIONAL_ID: "1100400000013", STATUS_CD: "Active",
     },
     {
       ROW_ID: "BA1", ACCOUNT_NUM: "42100010000001", ACCOUNT_TYPE: "Billing",
-      PARENT_ROW_ID: "CA1", ROOT_ROW_ID: "CA1", NAME: "สุภา นาคินทร์", STATUS_CD: "Active",
+      PARENT_ROW_ID: "CA1", ROOT_ROW_ID: "CA1", NAME: "อัง นาคินทร์", STATUS_CD: "Active",
     },
     {
       ROW_ID: "SA1", ACCOUNT_NUM: "42100030000001", ACCOUNT_TYPE: "Service",
-      PARENT_ROW_ID: "BA1", ROOT_ROW_ID: "CA1", NAME: "สุภา นาคินทร์", STATUS_CD: "Active",
+      PARENT_ROW_ID: "BA1", ROOT_ROW_ID: "CA1", NAME: "อัง นาคินทร์", STATUS_CD: "Active",
     },
   ],
   addresses: [],
@@ -37,7 +37,7 @@ const doc = buildCustomer360({
 test("the home screen is derived from the Customer 360 document", () => {
   const now = new Date("2026-12-12T12:00:00Z");
   const home = selfCareView(doc, { now });
-  assert.equal(home.name, "สุภา นาคินทร์");
+  assert.equal(home.name, "อัง นาคินทร์");
   assert.equal(home.plan.name, "5G Max");
   assert.equal(home.plan.priceThb, 699);
   assert.equal(home.plan.msisdn, "0810000021");

@@ -35,9 +35,10 @@
     <section class="ops-pane" id="ops-pane">
       <div class="ops-head">
         <h2>What's happening behind her phone</h2>
-        <p>Oracle stays the system of record. This is the machinery สุภา never has to see.</p>
+        <p>Oracle stays the system of record. This is the machinery อัง never has to see.</p>
       </div>
       <nav class="tabs" aria-label="Demo sections">
+        <button type="button" id="tab-arch" data-tab="arch" aria-controls="panel-arch">Architecture</button>
         <button type="button" id="tab-read" data-tab="read" aria-controls="panel-read">What the agent sees</button>
         <button type="button" id="tab-agent" data-tab="agent" aria-controls="panel-agent">Call centre</button>
         <button type="button" id="tab-change" data-tab="change" aria-controls="panel-change">Changes everywhere in seconds</button>
@@ -47,6 +48,25 @@
         <button type="button" id="tab-path" data-tab="path" aria-controls="panel-path">The path from here</button>
       </nav>
       <main>
+    <section id="panel-arch" class="panel" data-panel="arch" hidden>
+      <div class="why">
+        <p><strong>Why an ODL</strong> The picture moves only when her phone, the agent, Oracle, or the outbox actually does.</p>
+        <p><strong>Why MongoDB</strong> The replica set, the search process, and one document are the moving parts she never has to see.</p>
+      </div>
+      <aside class="hood">
+        <h2>Under the hood</h2>
+        <p>This drawing is <code>GET /api/architecture</code>. Reads are counted on the API. Oracle CPU comes from the load generator. The primary comes from <code>replSetGetStatus</code>. The outbox count is the same one the failure panel uses. CDC lights up only when the projector has applied a batch in the last few seconds.</p>
+      </aside>
+      <article class="sheet arch-sheet">
+        <header>
+          <h2>How her tap moves</h2>
+          <p class="hint" id="arch-caption">Dots move only when a request, a search, or a CDC batch actually happened.</p>
+        </header>
+        <div id="arch-mount"></div>
+        <p class="hint arch-fair">Oracle stays the system of record. RAC and Data Guard can scale it and fail it over. What moves on this diagram is cost, complexity, and time.</p>
+      </article>
+    </section>
+
     <section id="panel-read" class="panel" data-panel="read">
       <div class="why">
         <p><strong>Why an ODL</strong> The agent asks for one customer. The estate should not make them wait on six tables.</p>
@@ -59,7 +79,7 @@
       <aside class="picker">
         <label for="search">Find a customer</label>
         <form id="search-form">
-          <input id="search" name="q" value="สุภา" autocomplete="off">
+          <input id="search" name="q" value="อัง" autocomplete="off">
           <button type="submit">Search</button>
         </form>
         <p id="search-source" class="hint"></p>
@@ -123,10 +143,10 @@
       <article class="sheet">
         <header>
           <h2>Call centre</h2>
-          <p class="hint" id="agent-caption">Look สุภา up. This card is her Customer 360 document, the one on the phone.</p>
+          <p class="hint" id="agent-caption">Look อัง up. This card is her Customer 360 document, the one on the phone.</p>
         </header>
         <form id="agent-form" class="search-row">
-          <input id="agent-search" name="q" value="สุภา" autocomplete="off">
+          <input id="agent-search" name="q" value="อัง" autocomplete="off">
           <button type="submit">Search</button>
         </form>
         <p id="agent-source" class="hint"></p>
@@ -314,7 +334,7 @@
         <article class="sheet">
           <header>
             <h2>Oracle CustomerProfileDB</h2>
-            <p class="hint" id="oracle-caption">The agent can still open สุภา. A new line waits in the outbox.</p>
+            <p class="hint" id="oracle-caption">The agent can still open อัง. A new line waits in the outbox.</p>
           </header>
           <div class="peak-actions">
             <button type="button" id="btn-kill-oracle">Kill Oracle</button>
@@ -352,5 +372,6 @@
   </div>
   <script src="/phone.js"></script>
   <script src="/app.js"></script>
+  <script src="/architecture.js"></script>
 </body>
 </html>

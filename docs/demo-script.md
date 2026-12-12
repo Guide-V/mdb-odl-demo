@@ -2,13 +2,15 @@
 
 Audience: a telco's architects, and the business analysts who feel the pain before they see a diagram.
 
-The screen is split. **Left:** สุภา's phone, the self-care app **โคม** (an invented brand). **Right:** "What's happening behind her phone", the machinery. Thai is the default. The EN toggle is on the phone, for the room.
+The screen is split. **Left:** อัง's phone, the self-care app **MyTelco** (an invented brand). **Right:** "What's happening behind her phone", the machinery. Thai is the default. The EN toggle is on the phone, for the room.
 
-Persona: **สุภา นาคินทร์**, customer account `CA00000020`. She is already in the seed. Her main line is 5G Max, she has a Family Share line, and account 20 also has fibre. Stay with her for every act.
+Persona: **อัง นาคินทร์**, customer account `CA00000020`. She is already in the seed. Her main line is 5G Max, she has a Family Share line, and account 20 also has fibre. Stay with her for every act.
 
 Time: about 15 minutes live. The short recording is the same path with the waits cut.
 
 Leave **Under the hood** off. Turn it on only when an architect asks how. **Both** is the layout. **Her phone** and **Behind the phone** each go full screen if the room wants to lean in.
+
+From Act 3 on, the right half should be **Architecture**, not the dashboard tabs. The drawing is the same live state as those tabs. Switch back to a tab only when you need a button that lives there (the spike, kill, restore, add a node, the eSIM field). Then return to Architecture so the room watches the picture move.
 
 Be fair about Oracle. RAC and Data Guard exist. The claim is cost, complexity, and time to scale, never "Oracle can't".
 
@@ -18,7 +20,7 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 ## Act 1 — Her morning
 
-**Say.** "This is สุภา. She is not in a workshop. She is checking her phone before work. The app is called โคม. We made the name up. What she can see is her plan, what is left of her data and her minutes, the bill, and her lines."
+**Say.** "This is อัง. She is not in a workshop. She is checking her phone before work. The app is called MyTelco. We made the name up. What she can see is her plan, what is left of her data and her minutes, the bill, and her lines."
 
 **Tap, on the phone.** Home is already open. Point at the plan, the data and voice meters, the bill amount, and her lines.
 
@@ -26,7 +28,7 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 **Tap.** Bill. Then Top up, and point at the balance. Then Search, type `แพ็กเกจ`, and show the plans that come back.
 
-**Say.** "Find a plan or add-on is Thai search, `lucene.thai`, on a small catalog that lives next to her document. No extra service."
+**Say.** "Find a plan or add-on is Thai search, `lucene.thai`, on a small catalog that lives next to her document. No extra service. On Architecture, mongot lights for that search and goes quiet again."
 
 **Tap.** The EN toggle, one screen, then back to TH. Business people in the room should hear their own language. Architects can follow the English labels.
 
@@ -38,7 +40,7 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 ## Act 2 — The agent has the same person
 
-**Click, on the right.** *Call centre*. The box already says `สุภา`. Press Search. Open her.
+**Click, on the right.** *Call centre*. The box already says `อัง`. Press Search. Open her.
 
 **Say.** "The agent did not get a different database. Thai search, then the same Customer 360 document the phone is holding. Watch the phone while I stay on this card."
 
@@ -52,13 +54,13 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 ## Act 3 — Promo night
 
-**Click, on the right.** *Peak night*. Press **Start the spike**. Leave the reads on Oracle.
+**Click, on the right.** *Peak night*. Press **Start the spike**. Leave the reads on Oracle. Then open **Architecture** and leave it up.
 
-**Say.** "It is 8pm. The promo is live. Every refresh in the country is สุภา's screen, thousands of times, and tonight those reads are still on the 8-join. Watch Oracle's CPU."
+**Say.** "It is 8pm. The promo is live. Every refresh in the country is อัง's screen, thousands of times, and tonight those reads are still on the 8-join. Watch Oracle's CPU."
 
 **Tap, on the phone.** Home, then **กดรับโปร** / Claim promo.
 
-**Say, pointing at the milliseconds on her banner, then at the CPU.** "She got an answer. That number is her tap, not a lab probe. The promo was a read of her document. Oracle's CPU is the cost of still asking the system of record to draw the app. RAC would absorb a night like this. It would not be ready by Friday."
+**Say, pointing at the milliseconds on her banner, then at the Oracle box.** "She got an answer. That number on her phone is the same one on the diagram. The promo was a read of her document. Oracle's box is hot because the spike is still the 8-join. RAC would absorb a night like this. It would not be ready by Friday."
 
 **Click.** **Serve this spike from the ODL**.
 
@@ -70,9 +72,9 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 ## Act 4 — The primary disappears
 
-**Click, on the right.** *When things fail*. Leave the spike running if it is still up. Point at Accepted, Synced, Lost. Lost starts at zero.
+**Click, on the right.** *When things fail*. Leave the spike running if it is still up. Point at Accepted, Synced, Lost. Lost starts at zero. Open **Architecture** again before you kill anything.
 
-**Click.** **Kill primary**.
+**Click.** **Kill primary**. The primary marker on the diagram moves, and the election time is the same timer as this panel.
 
 **Say, while the timer runs.** "That container was the MongoDB primary. The timer is the election. Look at her phone, not at the timer."
 
@@ -88,7 +90,7 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 ## Act 5 — Oracle has a bad night
 
-**Click.** **Kill Oracle**.
+**Click.** **Kill Oracle**. On the diagram the write-back line goes dashed and the waiting count climbs. The badge stays at 0 lost.
 
 **Say.** "CustomerProfileDB is down. This is the system of record. Watch her phone."
 
@@ -100,7 +102,7 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 **Click.** *Call centre*, if you are not already there. Her card shows the same add-on, activating. Then back is optional. The phone keeps polling. Do not reload it.
 
-**Click.** **Restore Oracle**. Leave both sides up.
+**Click.** **Restore Oracle**. Stay on **Architecture**. The waiting count drains. The line goes solid. 0 lost does not move.
 
 **Say, when the chip flips to active.** "No page reload. Synced caught up. Lost is still zero. The order was never only in memory."
 
@@ -110,7 +112,7 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 ## Act 6 — A tile with no release
 
-**Click, on the right.** *What the agent sees*. สุภา should already be open. Press **Add eSIM / 5G add-on**.
+**Click, on the right.** *What the agent sees*. อัง should already be open. Press **Add eSIM / 5G add-on**.
 
 **Say.** "That field was not in the model this morning. I did not ship an app release, and Oracle did not get an ALTER TABLE."
 
@@ -124,7 +126,7 @@ Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
 ## Act 7 — Another node, the app stays fast
 
-**Click.** *Peak night*. The spike should be on the ODL. Press **Add a node**.
+**Click.** *Peak night*. The spike should be on the ODL. Press **Add a node**. Open **Architecture**: the new member appears in the set, with its state, and reads can land on it.
 
 **Say.** "A fourth MongoDB node joins while the spike is running. Reads that were pinned to one secondary spread out. Say this plainly: that is a replica set getting wider. It is not sharding. Sharding is the Atlas conversation. We are not pretending a laptop did that."
 

@@ -1,8 +1,8 @@
 # Telco · Operational Data Layer demo (Oracle CustomerProfileDB + MongoDB)
 
-A laptop demo of how MongoDB runs **alongside** a telco's legacy Oracle CRM estate as an Operational Data Layer (ODL). The room watches one customer, **สุภา นาคินทร์**, use a self-care app while Oracle has a bad night. The phone is the left half of the screen. The right half is the machinery, titled "What's happening behind her phone".
+A laptop demo of how MongoDB runs **alongside** a telco's legacy Oracle CRM estate as an Operational Data Layer (ODL). The room watches one customer, **อัง นาคินทร์**, use a self-care app while Oracle has a bad night. The phone is the left half of the screen. The right half is the machinery, titled "What's happening behind her phone".
 
-The app is **โคม**, an invented brand. It is Thai by default, with an English toggle. Home, bill, add-ons, top-up, and plan search all read her Customer 360 document (plan search uses a small catalog collection and `lucene.thai`). A purchase commits to that document and the outbox together, then sync-back merges it into CustomerProfileDB. The call-centre tab looks her up with the same Thai search and shows the same document, live.
+The app is **MyTelco**, an invented brand. It is Thai by default, with an English toggle. Home, bill, add-ons, top-up, and plan search all read her Customer 360 document (plan search uses a small catalog collection and `lucene.thai`). A purchase commits to that document and the outbox together, then sync-back merges it into CustomerProfileDB. The call-centre tab looks her up with the same Thai search and shows the same document, live.
 
 Two stages sit behind that screen:
 
@@ -58,7 +58,7 @@ cp .env.example .env          # optional: change SEED_ACCOUNTS (default 20 000 c
 ./scripts/smoke-test.sh       # both stages, both failure drills, a live fourth node, and an offline read
 ```
 
-* Demo UI → http://localhost:3000 (สุภา's phone on the left, the machinery on the right; **Her phone** or **Behind the phone** fills the screen)
+* Demo UI → http://localhost:3000 (อัง's phone on the left, the machinery on the right; **Her phone** or **Behind the phone** fills the screen)
 * Kafka UI (topics, connectors, messages) → http://localhost:8080
 * MongoDB → `mongodb://admin:admin@localhost:27017/?authSource=admin` (Compass works against whichever node is published; that is `mongo1`)
 * Oracle → `CPDB/cpdb@//localhost:1521/FREEPDB1` (SQL Developer / DBeaver), or `./scripts/demo.sh sql`
@@ -71,15 +71,15 @@ cp .env.example .env          # optional: change SEED_ACCOUNTS (default 20 000 c
 
 ## Run of show (≈ 15 min)
 
-The click-by-click script is `docs/demo-script.md`. The room watches สุภา's phone. The right-hand panel shows why that experience held.
+The click-by-click script is `docs/demo-script.md`. The room watches อัง's phone. The right-hand panel shows why that experience held.
 
-**0 · Set the scene.** The legacy CRM runs on Oracle. RAC and Data Guard can scale it and fail it over. The pain is the cost, the specialist time, and how long that takes before a promo night. โคม is the new channel. CustomerProfileDB stays the system of record.
+**0 · Set the scene.** The legacy CRM runs on Oracle. RAC and Data Guard can scale it and fail it over. The pain is the cost, the specialist time, and how long that takes before a promo night. MyTelco is the new channel. CustomerProfileDB stays the system of record.
 
 **1 · Her morning.** Home shows the plan, data and minutes left, the bill, and her lines, all from one Customer 360 read. Open the bill, the balance, and search `แพ็กเกจ` (`lucene.thai` on the catalog).
 
-**2 · Call centre.** Search `สุภา`. The card is the same document as the phone. A later purchase shows up on both without a reload.
+**2 · Call centre.** Search `อัง`. The card is the same document as the phone. A later purchase shows up on both without a reload.
 
-**3 · Promo night.** Start the spike on Oracle. She taps claim promo. Her tap latency is on the banner while Oracle's CPU climbs. Then serve the spike from the ODL. Her phone does not change. Oracle's CPU drops. RAC could absorb the spike too. It would not be ready by Friday.
+**3 · Promo night.** Start the spike on Oracle, then open **Architecture**. She taps claim promo. Her tap latency is on the banner and on the diagram while Oracle's box heats up with its live CPU. Then serve the spike from the ODL. Her phone does not change. Oracle's CPU drops. RAC could absorb the spike too. It would not be ready by Friday. The same view shows the election, the outbox while Oracle is down, and a fourth replica-set member.
 
 **4 · Kill primary.** The election timer is on the right. Her phone keeps the last screen, with at most a brief retry, and no error page. Restore the node when the room has seen the new primary.
 
@@ -136,11 +136,11 @@ odl/src/syncback.js         Stage 2: outbox → Oracle
 odl/src/init.js             collections, indexes, search index, connector registration
 odl/src/care.js            self-care view of one Customer 360 document, plus the catalog
 odl/src/purchase.js         add-on and top-up orders committed with the outbox
-odl/public/                 presenter UI: โคม on the left, machinery on the right
+odl/public/                 presenter UI: MyTelco on the left, machinery on the right
 odl/test/                   unit tests (node --test)
 scripts/demo.sh             up [--lite] | status | oracle-down | oracle-up | sql | mongo | logs | reset
 scripts/smoke-test.sh       both stages, the app's reads and purchases, both drills, the fourth node, and an offline read
-docs/demo-script.md         presenter script for the split screen, told through สุภา
+docs/demo-script.md         presenter script for the split screen, told through อัง
 docs/closing-outline.md     slide outline that matches the in-app closing screen
 ```
 

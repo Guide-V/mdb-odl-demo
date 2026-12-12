@@ -22,6 +22,7 @@ import { ensureCatalog } from "./catalog.js";
 import { PERSONA_ID, promoOffer, selfCareView } from "./care.js";
 import { catalogSearchPipeline } from "./care.js";
 import { composePurchase } from "./purchase.js";
+import { buildArchitecture } from "./architecture.js";
 
 const uri = process.env.MONGODB_URI
   || "mongodb://admin:admin@127.0.0.1:27017/?directConnection=true&authSource=admin";
@@ -135,6 +136,7 @@ function summary(doc) {
 
 async function searchCustomers(q) {
   const query = String(q || "").trim();
+  if (query) noteActivity("search");
   const docs = await customer360.aggregate(nameSearchPipeline(query)).toArray();
   let customers = docs.map(summary);
   if (query) {
@@ -203,6 +205,7 @@ async function claimPromo(accountId) {
 async function searchCatalog(q) {
   const query = String(q || "").trim();
   if (!query) return { source: "search", results: [] };
+  noteActivity("search");
   const docs = await odl.collection("catalog").aggregate(catalogSearchPipeline(query)).toArray();
   return {
     source: "search",
@@ -442,6 +445,71 @@ await counters.updateOne(
   { upsert: true },
 );
 
+const activity = { phone: [], agent: [], search: [], phoneMs: null, phoneMsAt: null };
+let lastMembers = [];
+
+function noteActivity(kind, ms) {
+  const now = Date.now();
+  const list = activity[kind];
+  if (Array.isArray(list)) {
+    list.push(now);
+    const cut = now - 20000;
+    while (list.length && list[0] < cut) list.shift();
+  }
+  if (kind === "phone" && Number.isFinite(ms)) {
+    activity.phoneMs = ms;
+    activity.phoneMsAt = now;
+  }
+}
+
+function rememberPhoneMs(ms) {
+  if (!Number.isFinite(ms) || ms < 0 || ms > 60000) return;
+  activity.phoneMs = ms;
+  activity.phoneMsAt = Date.now();
+}
+
+async function replicaMembers(mongo) {
+  if (mongo?.phase === "electing") return lastMembers;
+  try {
+    const status = await client.db("admin").command({ replSetGetStatus: 1 });
+    if (Array.isArray(status.members) && status.members.length) lastMembers = status.members;
+  } catch {
+    // Keep the last roster. The mapper marks the stopped member during an election.
+  }
+  return lastMembers;
+}
+
+async function loadSnapshot() {
+  const base = process.env.LOADGEN_URL || "";
+  if (!base) return { enabled: false, running: false, target: null, latest: null };
+  try {
+    const response = await fetch(`${base}/stats`, { signal: AbortSignal.timeout(1200) });
+    if (!response.ok) return { enabled: false, running: false, target: null, latest: null };
+    return await response.json();
+  } catch {
+    return { enabled: false, running: false, target: null, latest: null };
+  }
+}
+
+async function architectureSnapshot() {
+  const drill = await drills.statusView();
+  const [members, load, projector] = await Promise.all([
+    replicaMembers(drill.mongo),
+    loadSnapshot(),
+    odl.collection("projector_state").findOne({ _id: "main" }, { projection: { updatedAt: 1 } }).catch(() => null),
+  ]);
+  const cdcAt = projector?.updatedAt ? new Date(projector.updatedAt).getTime() : null;
+  return buildArchitecture({
+    now: Date.now(),
+    members,
+    drill,
+    orders: drill.orders || {},
+    load,
+    activity,
+    cdcAt,
+  });
+}
+
 const drills = createDrills({
   client,
   probeUri: uri,
@@ -508,7 +576,18 @@ const server = createServer(async (req, res) => {
         send(res, 404, { message: "Customer was not found" });
         return;
       }
+      noteActivity("phone", home.ms);
       send(res, 200, home);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/app/seen") {
+      const body = await readJson(req);
+      rememberPhoneMs(Number(body.ms));
+      send(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/architecture") {
+      send(res, 200, await architectureSnapshot());
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/app/catalog") {
@@ -535,7 +614,9 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/app/promo") {
       const body = await readJson(req);
-      send(res, 200, await claimPromo(body.accountId || PERSONA_ID));
+      const granted = await claimPromo(body.accountId || PERSONA_ID);
+      noteActivity("phone", granted.ms);
+      send(res, 200, granted);
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/app/purchase") {
@@ -553,6 +634,7 @@ const server = createServer(async (req, res) => {
         send(res, 404, { message: "Customer was not found" });
         return;
       }
+      noteActivity("agent");
       send(res, 200, home);
       return;
     }

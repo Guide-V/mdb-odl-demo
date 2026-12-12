@@ -10,7 +10,7 @@ Use this if the room wants slides after the live demo. The in-app screen is *The
 
 ## 2. What the room just saw
 
-- สุภา, on her phone, reading one Customer 360 document: plan, data, minutes, bill, lines. Thai by default.
+- อัง, on her phone, reading one Customer 360 document: plan, data, minutes, bill, lines. Thai by default.
 - The call centre searched her name in Thai and opened that same document. A purchase on the phone showed up on the agent card.
 - She claimed a promo while Oracle's CPU climbed, and the tap latency was on her screen.
 - Killing the MongoDB primary produced an election. Her phone kept serving, with at most a brief retry.
