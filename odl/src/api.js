@@ -19,7 +19,10 @@ import {
 import { ODL_DB, RAW_DB } from "./tables.js";
 import { nameSearchPipeline, withPersonaFirst } from "./search.js";
 import { ensureCatalog } from "./catalog.js";
+import { ageLabel, ageMs, billingCsv, lastNight, parseBillingCsv } from "./batch.js";
 import { PERSONA_ID, legacyCustomer, promoOffer, selfCareView } from "./care.js";
+import { createFileStore, ftpGet, ftpPut, startFtp } from "./ftpd.js";
+import { queryBillingSql } from "./sqlbill.js";
 import { catalogSearchPipeline } from "./care.js";
 import { composePurchase } from "./purchase.js";
 import { applyPhase, buildArchitecture, normalizePhase, withMemberConfig } from "./architecture.js";
@@ -473,6 +476,11 @@ await counters.updateOne(
 
 const activity = { phone: [], agent: [], search: [], phoneMs: null, phoneMsAt: null };
 let demoPhase = "live";
+const ftpStore = createFileStore();
+let ftpServer = null;
+const BILLING_FILE = "billing-CA00000020.csv";
+const LEGACY_API_KEY = process.env.LEGACY_API_KEY || "odl-demo";
+const legacyState = { ftp: null, sql: null, api: { count: 0, at: null, ms: null } };
 let lastMembers = [];
 
 function noteActivity(kind, ms) {
@@ -538,7 +546,102 @@ async function architectureSnapshot(phase = demoPhase) {
     load,
     activity,
     cdcAt,
+    legacy: legacyState,
   }), phase);
+}
+
+function ftpOptions() {
+  if (!ftpServer) throw new Error("FTP server is not listening");
+  return ftpServer;
+}
+
+async function exportBilling(when = "last-night") {
+  const rows = await legacyRows(PERSONA_ID);
+  const row = (rows || []).find((item) => item && (item.CA_ID || item.ca_id));
+  if (!row) throw new Error("Oracle did not return a billing row");
+  const field = (name) => row[name] ?? row[name.toLowerCase()];
+  const exportedAt = when === "now" ? new Date() : lastNight();
+  const csv = billingCsv({
+    accountId: field("CA_ID"),
+    name: field("CA_NAME"),
+    accountNo: field("CA_NUM"),
+    msisdn: field("MSISDN"),
+    product: field("PRODUCT_NAME"),
+    status: field("ASSET_STATUS"),
+  }, exportedAt);
+  await ftpPut(ftpOptions(), BILLING_FILE, csv);
+  const stored = parseBillingCsv(await ftpGet(ftpOptions(), BILLING_FILE));
+  legacyState.ftp = stored;
+  return fileReport(stored);
+}
+
+function fileReport(stored) {
+  const age = ageMs(stored?.exportedAt);
+  return {
+    source: "ftp",
+    via: "nightly file",
+    ...stored,
+    ageMs: age,
+    age: ageLabel(age),
+  };
+}
+
+async function billingReport(phase = demoPhase) {
+  if (String(phase) === "1") {
+    if (!ftpStore.read(BILLING_FILE)) await exportBilling("last-night");
+    const stored = parseBillingCsv(await ftpGet(ftpOptions(), BILLING_FILE));
+    legacyState.ftp = stored;
+    return fileReport(stored);
+  }
+  const fresh = await odl.collection("projector_state").findOne(
+    { _id: "main" },
+    { projection: { updatedAt: 1 } },
+  ).catch(() => null);
+  const row = await queryBillingSql({ uri: process.env.MONGODB_URI, accountId: PERSONA_ID });
+  if (!row.found) throw new Error("The SQL query did not find the customer");
+  const freshAt = fresh?.updatedAt ? new Date(fresh.updatedAt).getTime() : null;
+  legacyState.sql = { ms: row.ms, at: Date.now(), freshAt, name: row.name };
+  const age = freshAt == null ? null : Math.max(0, Date.now() - freshAt);
+  return {
+    source: "sql",
+    via: "MongoDB SQL Interface (Enterprise Advanced) · read-only",
+    name: row.name,
+    accountId: row.accountId,
+    accountNo: row.accountNo,
+    status: row.status,
+    ms: row.ms,
+    ageMs: age,
+    age: age == null ? "live" : ageLabel(age),
+  };
+}
+
+async function customerApi(accountId, key) {
+  if (key !== LEGACY_API_KEY) {
+    const error = new Error("API key required");
+    error.status = 401;
+    throw error;
+  }
+  const started = Date.now();
+  const doc = await customer360.findOne(
+    { _id: accountId },
+    { projection: { name: 1, accountId: 1, accountNo: 1, status: 1 } },
+  );
+  if (!doc) {
+    const error = new Error("Customer was not found");
+    error.status = 404;
+    throw error;
+  }
+  const ms = Date.now() - started;
+  legacyState.api = { count: (legacyState.api.count || 0) + 1, at: Date.now(), ms };
+  return {
+    api: "v1",
+    source: "customer360",
+    accountId: doc.accountId || doc._id,
+    name: doc.name,
+    accountNo: doc.accountNo || null,
+    status: doc.status || null,
+    ms,
+  };
 }
 
 const drills = createDrills({
@@ -795,6 +898,26 @@ const server = createServer(async (req, res) => {
       send(res, 200, await updateAsset(await readJson(req)));
       return;
     }
+    if (req.method === "POST" && url.pathname === "/api/legacy/export") {
+      const body = await readJson(req).catch(() => ({}));
+      send(res, 200, await exportBilling(body.when === "now" ? "now" : "last-night"));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/legacy/billing") {
+      send(res, 200, await billingReport(url.searchParams.get("phase") || demoPhase));
+      return;
+    }
+    const customerApiMatch = url.pathname.match(/^\/api\/v1\/customers\/([^/]+)$/);
+    if (req.method === "GET" && customerApiMatch) {
+      try {
+        send(res, 200, await customerApi(decodeURIComponent(customerApiMatch[1]), req.headers["x-api-key"]));
+      } catch (error) {
+        if (error.status === 401) send(res, 401, { message: "API key required" });
+        else if (error.status === 404) send(res, 404, { message: "Customer was not found" });
+        else throw error;
+      }
+      return;
+    }
     if (req.method === "GET") {
       await serveStatic(res, url.pathname);
       return;
@@ -824,5 +947,11 @@ const server = createServer(async (req, res) => {
     send(res, 500, { message: "The ODL could not complete the request" });
   }
 });
+
+startFtp(ftpStore, { port: 0 }).then((server) => {
+  ftpServer = server;
+  log(`FTP listening on ${server.port}`);
+  exportBilling("last-night").catch((error) => log(`nightly file not seeded: ${error.message}`));
+}).catch((error) => log(`FTP did not start: ${error.message}`));
 
 server.listen(port, "0.0.0.0", () => log(`API listening on ${port}`));

@@ -172,7 +172,7 @@ test("phase 1 is Oracle only, phase 2 adds CDC reads, phase 3 adds the outbox", 
   assert.equal(first.edges.direct.ms, 80);
   assert.equal(first.oracle.hot, true);
   assert.match(first.caption, /lift and shift/);
-  assert.match(first.caption, /No code change|data-access layer/);
+  assert.match(first.caption, /last night's file/);
 
   const second = applyPhase(live, "2");
   assert.equal(second.visible.mongo, true);
@@ -191,6 +191,14 @@ test("phase 1 is Oracle only, phase 2 adds CDC reads, phase 3 adds the outbox", 
   assert.equal(asLive.topology, "3");
   assert.equal(asLive.visible.writeback, true);
   assert.equal(applyPhase(live, "nope").phase, "live");
+  assert.equal(first.visible.ftpPath, true);
+  assert.equal(first.visible.sqlPath, false);
+  assert.equal(first.visible.dataApi, false);
+  assert.equal(second.visible.sqlPath, true);
+  assert.equal(second.visible.ftpPath, true);
+  assert.equal(second.visible.dataApi, false);
+  assert.equal(third.visible.dataApi, true);
+  assert.equal(third.visible.sqlPath, true);
 });
 
 test("search lights mongot and CDC flows only after a real projector batch", () => {

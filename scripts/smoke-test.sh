@@ -161,6 +161,31 @@ do
 done
 curl -sf "$BASE/api/architecture" | jq -e '.phase == "live"' >/dev/null \
   || fail "phase query changed the live default"
+curl -sf -X POST -H "content-type: application/json" -d '{"when":"last-night"}' "$BASE/api/legacy/export" >"$WORK/export.json" \
+  || fail "nightly export failed $(cat "$WORK/export.json" 2>/dev/null)"
+jq -e '.source == "ftp" and (.name | contains("อัง")) and .age == "last night"' "$WORK/export.json" >/dev/null \
+  || fail "nightly file is $(cat "$WORK/export.json")"
+curl -sf "$BASE/api/legacy/billing?phase=1" | jq -e '.source == "ftp" and (.name | contains("อัง")) and .age == "last night"' >/dev/null \
+  || fail "phase 1 billing report did not read the FTP file"
+echo "ok: phase 1 billing file is last night's export"
+curl -sf "$BASE/api/legacy/billing?phase=2" >"$WORK/sql.json" \
+  || fail "SQL billing failed $(cat "$WORK/sql.json" 2>/dev/null)"
+jq -e '.source == "sql" and (.name | contains("อัง")) and (.ms | type == "number") and (.via | contains("SQL Interface"))' "$WORK/sql.json" >/dev/null \
+  || fail "phase 2 SQL report is $(cat "$WORK/sql.json")"
+echo "ok: phase 2 SQL report $(jq -r '.name' "$WORK/sql.json") in $(jq -r '.ms' "$WORK/sql.json") ms, age $(jq -r '.age' "$WORK/sql.json")"
+status="$(curl -s -o "$WORK/body.json" -w '%{http_code}' "$BASE/api/v1/customers/CA00000020")"
+[[ "$status" == "401" ]] || fail "API without a key returned $status"
+curl -sf -H "x-api-key: odl-demo" "$BASE/api/v1/customers/CA00000020" >"$WORK/api.json" \
+  || fail "Customer 360 API failed $(cat "$WORK/api.json" 2>/dev/null)"
+jq -e '.api == "v1" and (.name | contains("อัง")) and (.ms | type == "number")' "$WORK/api.json" >/dev/null \
+  || fail "Customer 360 API is $(cat "$WORK/api.json")"
+echo "ok: phase 3 API $(jq -r '.name' "$WORK/api.json") in $(jq -r '.ms' "$WORK/api.json") ms"
+curl -sf "$BASE/api/architecture?phase=1" | jq -e '.visible.ftpPath == true and .visible.sqlPath == false and .visible.dataApi == false' >/dev/null \
+  || fail "phase 1 diagram still shows the SQL path"
+curl -sf "$BASE/api/architecture?phase=2" | jq -e '.visible.sqlPath == true and .visible.ftpPath == true and .visible.dataApi == false' >/dev/null \
+  || fail "phase 2 diagram did not keep FTP beside SQL"
+curl -sf "$BASE/api/architecture?phase=3" | jq -e '.visible.dataApi == true and .visible.sqlPath == true' >/dev/null \
+  || fail "phase 3 diagram hid the Customer 360 API"
 
 agent="$(curl -sf "$BASE/api/agent/customer?id=CA00000020")"
 [[ "$(jq -r '.care.name' <<<"$agent")" == "$(jq -r '.care.name' <<<"$home")" ]] || fail "agent and app disagree on the name"

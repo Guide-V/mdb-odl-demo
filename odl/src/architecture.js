@@ -40,6 +40,7 @@ export function buildArchitecture({
   load = {},
   activity = {},
   cdcAt = null,
+  legacy = {},
 } = {}) {
   const mongo = drill.mongo || {};
   const oraclePhase = drill.oracle?.phase || "unknown";
@@ -59,6 +60,10 @@ export function buildArchitecture({
   const pending = orders.pending || 0;
   const lost = orders.lost || 0;
   const waiting = oraclePhase === "down" || oraclePhase === "starting" || retrying + pending > 0;
+  const ftpAt = Date.parse(legacy.ftp?.exportedAt || "");
+  const sqlAt = Number(legacy.sql?.at);
+  const apiAt = Number(legacy.api?.at);
+  const freshAt = Number(legacy.sql?.freshAt);
 
   const readsByMember = {};
   for (const [host, ops] of Object.entries(latest.nodes || {})) {
@@ -116,6 +121,38 @@ export function buildArchitecture({
       cdc: { flowing: cdcFlowing, ageMs: cdcAge },
       writeback: { tone: waiting ? "waiting" : "synced", retrying, pending, lost },
       search: { lit: searchLit },
+      export: {
+        flowing: Number.isFinite(ftpAt),
+        ageMs: Number.isFinite(ftpAt) ? Math.max(0, now - ftpAt) : null,
+        name: legacy.ftp?.name || null,
+      },
+      sql: {
+        flowing: Number.isFinite(sqlAt) && now - sqlAt >= 0 && now - sqlAt < 8000,
+        ms: Number.isFinite(legacy.sql?.ms) ? legacy.sql.ms : null,
+        ageMs: Number.isFinite(freshAt) ? Math.max(0, now - freshAt) : null,
+        name: legacy.sql?.name || null,
+      },
+      dataApi: {
+        flowing: Number.isFinite(apiAt) && now - apiAt >= 0 && now - apiAt < 8000,
+        ms: Number.isFinite(legacy.api?.ms) ? legacy.api.ms : null,
+        count: legacy.api?.count || 0,
+      },
+    },
+    legacy: {
+      ftp: {
+        exportedAt: Number.isFinite(ftpAt) ? new Date(ftpAt).toISOString() : null,
+        ageMs: Number.isFinite(ftpAt) ? Math.max(0, now - ftpAt) : null,
+        name: legacy.ftp?.name || null,
+      },
+      sql: {
+        ms: Number.isFinite(legacy.sql?.ms) ? legacy.sql.ms : null,
+        ageMs: Number.isFinite(freshAt) ? Math.max(0, now - freshAt) : null,
+        name: legacy.sql?.name || null,
+      },
+      api: {
+        ms: Number.isFinite(legacy.api?.ms) ? legacy.api.ms : null,
+        count: legacy.api?.count || 0,
+      },
     },
     load: {
       enabled: load.enabled !== false,
@@ -127,10 +164,10 @@ export function buildArchitecture({
 }
 
 export const PHASE_CAPTIONS = {
-  live: "Live. This laptop is running phase 3: channels read and write MongoDB, and the outbox keeps Oracle current.",
-  1: "Phase 1, lift and shift. JDBC only, one data-access layer the app owns. The risk is that every channel still waits on Oracle.",
-  2: "Phase 2, read-only ODL. CDC feeds MongoDB. New channels read it. No code change to the migrated app.",
-  3: "Phase 3, Y-loading. Channels also write to MongoDB. The outbox keeps Oracle, the system of record, in sync.",
+  live: "Live. This laptop is running phase 3: channels read and write MongoDB, the outbox keeps Oracle current, and a legacy app calls the Customer 360 API.",
+  1: "Phase 1, lift and shift. JDBC only. The 10–20 legacy apps still read last night's file from FTP. The risk is that every channel still waits on Oracle.",
+  2: "Phase 2, read-only ODL. CDC feeds MongoDB. The billing report reads it through the SQL Interface. The other legacy apps stay on FTP. No code change to the migrated app.",
+  3: "Phase 3, Y-loading. Channels also write to MongoDB. A second legacy app calls the versioned Customer 360 API. The outbox keeps Oracle, the system of record, in sync.",
 };
 
 export function normalizePhase(phase) {
@@ -159,6 +196,13 @@ export function applyPhase(view, phase = "live") {
     cdc: topology !== "1",
     writeback: topology === "3",
     migratedWrite: topology === "2",
+    batch: true,
+    ftp: true,
+    legacyApps: true,
+    ftpPath: true,
+    sqlNode: topology !== "1",
+    sqlPath: topology !== "1",
+    dataApi: topology === "3",
   };
   const phone = view.edges?.phoneRead || { flowing: false, count: 0, ms: null };
   const agent = view.edges?.agentRead || { flowing: false, count: 0 };
