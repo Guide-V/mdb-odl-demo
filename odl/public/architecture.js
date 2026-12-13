@@ -13,6 +13,11 @@ const EDGES = {
   directPhone: "M 120 112 C 120 280, 160 400, 280 420",
   directAgent: "M 214 190 C 160 280, 180 460, 280 470",
   migratedWrite: "M 204 424 L 280 450",
+  exportFile: "M 360 370 L 310 342",
+  ftpHop: "M 400 310 L 430 310",
+  legacyHop: "M 560 310 L 590 310",
+  sqlHop: "M 590 300 C 420 280, 280 270, 234 300",
+  dataApiHop: "M 700 278 C 560 200, 480 150, 430 160",
 };
 
 function svg(name, attrs = {}) {
@@ -66,6 +71,10 @@ function buildSvg() {
   root.append(box("mongot", 580, 300, 210, 86, "mongot", "lucene.thai"));
   root.append(box("oracle", 280, 370, 270, 130, "Oracle CustomerProfileDB", "System of record"));
   root.append(box("migrated", 24, 390, 176, 72, "Migrated app", "JDBC, unchanged"));
+  root.append(box("sql", 24, 248, 210, 72, "SQL Interface", "Enterprise Advanced · read-only"));
+  root.append(box("batch", 250, 278, 150, 64, "Batch export", "Oracle job"));
+  root.append(box("ftp", 430, 278, 130, 64, "FTP", "Nightly file"));
+  root.append(box("legacy", 590, 272, 250, 76, "10–20 legacy apps", "Billing report and the rest"));
   root.append(label("", 214, 58, "arch-edge-label phone-label"));
   root.append(label("", 214, 198, "arch-edge-label agent-label"));
   root.append(label("CDC", 760, 388, "arch-edge-label cdc-label"));
@@ -189,16 +198,24 @@ function paint(view) {
   setFlow("directPhone", show.direct && direct.flowing);
   setFlow("directAgent", show.direct && direct.flowing);
   setFlow("migratedWrite", false);
+  setFlow("exportFile", show.ftpPath && view.edges.export?.flowing);
+  setFlow("ftpHop", show.ftpPath && view.edges.export?.flowing && view.topology === "1");
+  setFlow("legacyHop", show.ftpPath && view.edges.export?.flowing && view.topology === "1");
+  setFlow("sqlHop", show.sqlPath && view.edges.sql?.flowing);
+  setFlow("dataApiHop", show.dataApi && view.edges.dataApi?.flowing);
   for (const [name, on] of [
     ["phoneRead", show.phoneRead], ["agentRead", show.agentRead], ["read", show.read],
     ["search", show.search], ["cdc", show.cdc], ["writeback", show.writeback],
     ["directPhone", show.direct], ["directAgent", show.direct], ["migratedWrite", show.migratedWrite],
+    ["exportFile", show.ftpPath], ["ftpHop", show.ftpPath], ["legacyHop", show.ftpPath],
+    ["sqlHop", show.sqlPath], ["dataApiHop", show.dataApi],
   ]) {
     document.querySelector(`[data-edge="${name}"]`)?.classList.toggle("is-off", !on);
   }
   for (const [id, on] of [
     ["phone", show.phone], ["agent", show.agent], ["api", show.api], ["mongo", show.mongo],
     ["mongot", show.mongot], ["oracle", show.oracle], ["migrated", show.migrated],
+    ["sql", show.sqlNode], ["batch", show.batch], ["ftp", show.ftp], ["legacy", show.legacyApps],
   ]) {
     document.getElementById(`node-${id}`)?.classList.toggle("is-off", !on);
   }
@@ -228,6 +245,10 @@ function paint(view) {
     ? "Down · still the system of record"
     : (view.oracle.phase === "starting" ? "Opening" : (view.oracle.hot ? "Serving the spike" : "Up"));
   setText("#node-oracle [data-extra]", [phase, cpu].filter(Boolean).join(" · "));
+  const ftpAge = view.legacy?.ftp?.ageMs;
+  setText("#node-ftp [data-extra]", show.ftp && ftpAge != null ? (ftpAge >= 8 * 3600000 && ftpAge < 36 * 3600000 ? "last night" : `${Math.round(ftpAge / 1000)}s`) : "");
+  const sql = view.edges.sql || {};
+  setText("#node-sql [data-extra]", show.sqlNode && sql.ms != null ? `${sql.ms} ms · ${sql.ageMs == null ? "live" : `${Math.max(1, Math.round(sql.ageMs / 1000))}s old`}` : "");
 
   document.getElementById("node-mongot").classList.toggle("lit", show.mongot && view.edges.search.lit);
   setText("#node-mongot [data-extra]", view.edges.search.lit ? "Search in flight" : "");

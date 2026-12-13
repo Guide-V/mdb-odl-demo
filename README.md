@@ -11,7 +11,7 @@ Two stages sit behind that screen:
 | **1 · Read-only ODL** | Every change in the legacy CustomerProfileDB tables streams through Debezium → Kafka → MongoDB and becomes one Customer 360 document. Call-centre lookups by mobile, national ID or account number are a single indexed read, side by side with the legacy 8-join Oracle query. | System of record, unchanged |
 | **2 · Read-write ODL** | The modernised **Create Customer Account v3** endpoint (legacy route and error contract, as converted by AMP) commits to MongoDB first. A transactional outbox writes the same rows back into Oracle CPDB. Debezium then captures them, which closes the loop. Writes keep working while Oracle is down. | Still updated, asynchronously |
 
-Everything runs in Docker Compose: Oracle AI Database 26ai Free (`container-registry.oracle.com/database/free:latest`, Release 23.26.4.0.0), Kafka (KRaft), Kafka Connect (Debezium + MongoDB connector), a 3-node MongoDB 8.3 community replica set (a fourth, read-only, non-voting node is added live) with community `mongot` for Search, and a small Node.js ODL service with a web UI.
+Everything runs in Docker Compose: Oracle AI Database 26ai Free (`container-registry.oracle.com/database/free:latest`, Release 23.26.4.0.0), Kafka (KRaft), Kafka Connect (Debezium + MongoDB connector), a 3-node MongoDB 8.3 Enterprise replica set (a fourth, read-only, non-voting node is added live) with community `mongot` for Search, and a small Node.js ODL service with a web UI. The SQL Interface billing read needs that Enterprise server, the SQL Schema Builder, and the MongoDB JDBC driver.
 
 Name search is MongoDB Search on that `mongot`, with the `lucene.thai` analyzer. Sharding is not running here. Widening the replica set spreads reads. Splitting the data is still the Atlas story, and the screen says so.
 
@@ -107,7 +107,7 @@ The Create Account form, the legacy error contract (`422 EB0048`, `422 EB0698`, 
 
 | Area | Demo | Production direction |
 |---|---|---|
-| MongoDB | 3-node MongoDB 8.3 community replica set, plus a fourth read-only non-voting node added live, and one `mongot` (`mongodb/mongodb-community-search`) for Search with `lucene.thai` | Enterprise Advanced or Atlas when you want sharding, global clusters, or a managed Search deployment |
+| MongoDB | 3-node MongoDB 8.3 Enterprise replica set (`mongodb/mongodb-enterprise-server:8.3.18-ubuntu2204`, dev/eval), plus a fourth read-only non-voting node added live, and one `mongot` (`mongodb/mongodb-community-search`) for Search with `lucene.thai`. The billing report uses the MongoDB SQL Interface JDBC driver, which needs Enterprise and a schema from the SQL Schema Builder | Atlas when you want a managed SQL Interface, sharding, or global clusters |
 | Kafka | Single KRaft broker + Kafka Connect | The customer's existing Kafka platform; RF=3; schema registry (Avro/Protobuf) |
 | CDC | Debezium LogMiner, `online_catalog` strategy | Debezium LogMiner/XStream, or Oracle GoldenGate if already licensed; size redo/archive log retention for snapshot and catch-up |
 | Projection | Node.js change-stream worker | The same pattern, or Atlas Stream Processing / Kafka Streams; add DLQ, metrics and alerts |

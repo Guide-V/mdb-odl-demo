@@ -162,6 +162,11 @@ body.layout-ops .stage { grid-template-columns: 1fr; }
 .member.primary rect { stroke: #a8642a; stroke-width: 2.5; }
 .member.down { opacity: 0.45; }
 .arch-fair { margin-top: 10px; }
+.legacy-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.legacy-card { background: #fffdf8; color: #14211c; border-radius: 12px; padding: 12px 14px; }
+.legacy-card h3 { margin: 0 0 4px; font-size: 15px; }
+.legacy-card p { margin: 0; }
+.legacy-card .hint { color: #5e6b65; }
 
 main { padding: 0 28px 28px; }
 .panel { display: grid; gap: 16px; }

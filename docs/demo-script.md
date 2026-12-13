@@ -20,7 +20,9 @@ Press **1** before you say anything about the picture.
 
 ## Phase 1 — Lift and shift
 
-**Say.** "They already decided the first move. The critical app goes to Oracle 26ai, with the Oracle driver it has today. No code change. The only ask is that data access sits behind one layer the app owns. Oracle is the only database. MyTelco and the call centre hit it directly."
+**Say.** "They already decided the first move. The critical app goes to Oracle 26ai, with the Oracle driver it has today. No code change. The only ask is that data access sits behind one layer the app owns. Oracle is the only database. MyTelco and the call centre hit it directly. The 10 to 20 legacy apps do not move either. They still read last night's billing file, the one Oracle exports onto FTP."
+
+**Point.** The legacy billing report under the diagram. Its data age says last night.
 
 **Click.** *Peak night*. Press **Start the spike**. Leave the reads on Oracle. Come back to **Architecture**. It should still be phase 1.
 
@@ -36,7 +38,7 @@ Press **1** before you say anything about the picture.
 
 **Press 2.**
 
-**Say.** "Phase 2 does not touch the migrated app. Log-based CDC streams Oracle into a MongoDB replica set. MyTelco, the call centre, and Thai search read the ODL. The caption is the promise: no code change to the app you just moved."
+**Say.** "Phase 2 does not touch the migrated app. Log-based CDC streams Oracle into a MongoDB replica set. MyTelco, the call centre, and Thai search read the ODL. The billing report stops waiting for the file. It runs a read-only SQL query through the MongoDB SQL Interface, which is Enterprise Advanced, over JDBC. The data age drops from last night to seconds. The other legacy apps stay on FTP. The caption is the promise: no code change to the app you just moved."
 
 **Tap.** Claim promo again. Point at the new, smaller number, then at Oracle, which is still hot if the spike is still on the 8-join.
 
@@ -62,7 +64,7 @@ Press **1** before you say anything about the picture.
 
 **Press 3.** The outbox line draws in. Live is the same picture: it is what this laptop is running.
 
-**Say.** "Now the channels write to MongoDB as well. The outbox syncs those writes back. Oracle stays the system of record. That is Y-loading, not a cut-over."
+**Say.** "Now the channels write to MongoDB as well. The outbox syncs those writes back. Oracle stays the system of record. That is Y-loading, not a cut-over. The legacy case tool calls a versioned Customer 360 API, with its own key. It does not open a database account."
 
 **Click.** **Kill Oracle**.
 
