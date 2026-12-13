@@ -129,7 +129,10 @@ body.layout-ops .stage { grid-template-columns: 1fr; }
 .fresh-tile h3 { padding-right: 52px; }
 
 .arch-sheet { overflow: hidden; }
-.phase-switch { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; }
+.phase-switch { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; align-items: center; }
+.read-paths { margin: 4px 0 8px; }
+.read-paths p { margin: 0 0 8px; }
+.read-paths .phase-switch span { font-size: 13px; font-weight: 700; }
 .phase-switch button {
   background: #efe8da;
   color: #14211c;

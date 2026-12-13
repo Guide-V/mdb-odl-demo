@@ -28,7 +28,6 @@ const copy = {
     retry: "กำลังเชื่อมต่อใหม่",
     unreachable: "ติดต่อฐานข้อมูลไม่ได้",
     paused: "การซื้อหยุดไว้ก่อน เฟสนี้ยังไม่มี outbox",
-    later: "การซื้อนี้ยังไม่อยู่ในช่วงลิฟต์ outbox มาในเฟส 2",
     balance: "เงินคงเหลือ",
     topupHint: "เติมแล้วใช้ได้ทันที ระบบจะซิงก์กลับไปที่บิล",
     searchPh: "ค้นหาแพ็กเกจหรือบริการเสริม",
@@ -71,7 +70,6 @@ const copy = {
     retry: "Trying again",
     unreachable: "Can't reach the database",
     paused: "Purchases pause. This phase has no outbox yet.",
-    later: "Lift-only does not take this purchase. The outbox arrives in phase 2.",
     balance: "Balance",
     topupHint: "The balance updates here. Oracle catches up from the outbox.",
     searchPh: "Find a plan or add-on",
@@ -474,18 +472,17 @@ let refreshGen = 0;
 function noteFrom(body, status) {
   if (body?.code === "unreachable" || status === 503) return "unreachable";
   if (body?.code === "paused") return "paused";
-  if (body?.code === "later") return "later";
   return "retry";
 }
 
 function showNotice(kind) {
   phone.retry = true;
   phone.notice = kind;
-  if (kind === "paused" || kind === "later") phone.holdUntil = Date.now() + 12000;
+  if (kind === "paused") phone.holdUntil = Date.now() + 12000;
 }
 
 function clearNotice() {
-  if ((phone.notice === "paused" || phone.notice === "later") && Date.now() < phone.holdUntil) return;
+  if (phone.notice === "paused" && Date.now() < phone.holdUntil) return;
   phone.retry = false;
   phone.notice = "";
 }

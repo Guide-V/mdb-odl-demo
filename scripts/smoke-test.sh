@@ -148,10 +148,10 @@ curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
 [[ "$(jq -r '.oracle.role' "$WORK/arch.json")" == "system of record" ]] || fail "architecture oracle role"
 echo "ok: architecture lit mongot for แพ็กเกจ"
 for spec in \
-  'lift|.topology == "lift" and .visible.direct == true and .visible.mongo == false and .visible.cdc == false and .visible.writeback == false and .visible.api == false' \
-  '1|.visible.mongo == true and .visible.cdc == true and .visible.writeback == false and .visible.mongot == true and .visible.migrated == true and .visible.direct == false' \
-  '2|.topology == "2" and .visible.writeback == true and .visible.cdc == true and .visible.direct == false and .visible.mongo == true' \
-  'live|.phase == "live" and .topology == "2" and .visible.writeback == true'
+  '1|.topology == "1" and .visible.direct == true and .visible.mongo == true and .visible.cdc == true and .visible.sqlPath == false and .visible.writeback == false and .readPaths.mytelco == "oracle"' \
+  '2|.visible.mongo == true and .visible.cdc == true and .visible.writeback == false and .visible.sqlPath == true and .visible.direct == false and .visible.migrated == true' \
+  '3|.topology == "3" and .visible.writeback == true and .visible.cdc == true and .visible.direct == false and .visible.mongo == true and .visible.dataApi == true' \
+  'live|.phase == "live" and .topology == "3" and .visible.writeback == true'
 do
   key="${spec%%|*}"
   expr="${spec#*|}"
@@ -165,27 +165,40 @@ curl -sf -X POST -H "content-type: application/json" -d '{"when":"last-night"}' 
   || fail "nightly export failed $(cat "$WORK/export.json" 2>/dev/null)"
 jq -e '.source == "ftp" and (.name | contains("อัง")) and .age == "last night"' "$WORK/export.json" >/dev/null \
   || fail "nightly file is $(cat "$WORK/export.json")"
-curl -sf "$BASE/api/legacy/billing?phase=lift" | jq -e '.source == "ftp" and (.name | contains("อัง")) and .age == "last night"' >/dev/null \
-  || fail "lift-only billing report did not read the FTP file"
-echo "ok: lift-only billing file is last night's export"
-curl -sf "$BASE/api/legacy/billing?phase=1" >"$WORK/sql.json" \
+curl -sf "$BASE/api/legacy/billing?phase=1" | jq -e '.source == "ftp" and (.name | contains("อัง")) and .age == "last night"' >/dev/null \
+  || fail "phase 1 billing report did not read the FTP file"
+echo "ok: phase 1 billing file is last night's export"
+curl -sf "$BASE/api/legacy/billing?phase=2" >"$WORK/sql.json" \
   || fail "SQL billing failed $(cat "$WORK/sql.json" 2>/dev/null)"
 jq -e '.source == "sql" and (.name | contains("อัง")) and (.ms | type == "number") and (.via | contains("SQL Interface"))' "$WORK/sql.json" >/dev/null \
-  || fail "phase 1 SQL report is $(cat "$WORK/sql.json")"
-echo "ok: phase 1 SQL report $(jq -r '.name' "$WORK/sql.json") in $(jq -r '.ms' "$WORK/sql.json") ms, age $(jq -r '.age' "$WORK/sql.json")"
+  || fail "phase 2 SQL report is $(cat "$WORK/sql.json")"
+echo "ok: phase 2 SQL report $(jq -r '.name' "$WORK/sql.json") in $(jq -r '.ms' "$WORK/sql.json") ms, age $(jq -r '.age' "$WORK/sql.json")"
 status="$(curl -s -o "$WORK/body.json" -w '%{http_code}' "$BASE/api/v1/customers/CA00000020")"
 [[ "$status" == "401" ]] || fail "API without a key returned $status"
 curl -sf -H "x-api-key: odl-demo" "$BASE/api/v1/customers/CA00000020" >"$WORK/api.json" \
   || fail "Customer 360 API failed $(cat "$WORK/api.json" 2>/dev/null)"
 jq -e '.api == "v1" and (.name | contains("อัง")) and (.ms | type == "number")' "$WORK/api.json" >/dev/null \
   || fail "Customer 360 API is $(cat "$WORK/api.json")"
-echo "ok: phase 2 API $(jq -r '.name' "$WORK/api.json") in $(jq -r '.ms' "$WORK/api.json") ms"
-curl -sf "$BASE/api/architecture?phase=lift" | jq -e '.visible.ftpPath == true and .visible.sqlPath == false and .visible.dataApi == false' >/dev/null \
-  || fail "lift-only diagram still shows the SQL path"
-curl -sf "$BASE/api/architecture?phase=1" | jq -e '.visible.sqlPath == true and .visible.ftpPath == true and .visible.dataApi == false' >/dev/null \
-  || fail "phase 1 diagram did not keep FTP beside SQL"
-curl -sf "$BASE/api/architecture?phase=2" | jq -e '.visible.dataApi == true and .visible.sqlPath == true' >/dev/null \
-  || fail "phase 2 diagram hid the Customer 360 API"
+echo "ok: phase 3 API $(jq -r '.name' "$WORK/api.json") in $(jq -r '.ms' "$WORK/api.json") ms"
+curl -sf "$BASE/api/architecture?phase=1" | jq -e '.visible.ftpPath == true and .visible.sqlPath == false and .visible.dataApi == false and .readPaths.mytelco == "oracle"' >/dev/null \
+  || fail "phase 1 diagram did not keep the file and the Oracle read path"
+curl -sf -X POST -H 'content-type: application/json' -d '{"phase":"1"}' "$BASE/api/architecture/phase" >/dev/null
+curl -sf -X POST -H 'content-type: application/json' -d '{"channel":"mytelco","path":"mongo"}' "$BASE/api/architecture/reads" \
+  | jq -e '.readPaths.mytelco == "mongo" and .readPaths.agent == "oracle" and .visible.phoneRead == true' >/dev/null \
+  || fail "flipping MyTelco to MongoDB did not move only that channel"
+curl -sf "$BASE/api/app/home?id=CA00000020" | jq -e '.source == "customer360"' >/dev/null \
+  || fail "MyTelco did not read MongoDB after the flip"
+curl -sf -X POST -H 'content-type: application/json' -d '{"channel":"mytelco","path":"oracle"}' "$BASE/api/architecture/reads" \
+  | jq -e '.readPaths.mytelco == "oracle" and .visible.phoneRead == false' >/dev/null \
+  || fail "flipping MyTelco back did not restore the Oracle read"
+curl -sf "$BASE/api/app/home?id=CA00000020" | jq -e '.source == "oracle"' >/dev/null \
+  || fail "MyTelco did not read Oracle after flipping back"
+curl -sf -X POST -H 'content-type: application/json' -d '{"phase":"live"}' "$BASE/api/architecture/phase" >/dev/null
+echo "ok: MyTelco read path flipped to MongoDB and back to Oracle"
+curl -sf "$BASE/api/architecture?phase=2" | jq -e '.visible.sqlPath == true and .visible.ftpPath == true and .visible.dataApi == false' >/dev/null \
+  || fail "phase 2 diagram did not keep FTP beside SQL"
+curl -sf "$BASE/api/architecture?phase=3" | jq -e '.visible.dataApi == true and .visible.sqlPath == true' >/dev/null \
+  || fail "phase 3 diagram hid the Customer 360 API"
 
 agent="$(curl -sf "$BASE/api/agent/customer?id=CA00000020")"
 [[ "$(jq -r '.care.name' <<<"$agent")" == "$(jq -r '.care.name' <<<"$home")" ]] || fail "agent and app disagree on the name"

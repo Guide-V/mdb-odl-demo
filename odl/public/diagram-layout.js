@@ -42,19 +42,19 @@ export const LABELS = {
 };
 
 const VISIBLE = {
-  lift: {
-    phone: true, agent: true, oracle: true, api: false, mongo: false, mongot: false,
-    migrated: false, sql: false, batch: true, ftp: true, legacy: true,
-    phoneLabel: false, agentLabel: false, directLabel: true, cdcLabel: false,
-    writeLabel: false, electionLabel: false, lostLabel: false,
-  },
   1: {
+    phone: true, agent: true, oracle: true, api: true, mongo: true, mongot: true,
+    migrated: true, sql: false, batch: true, ftp: true, legacy: true,
+    phoneLabel: true, agentLabel: true, directLabel: true, cdcLabel: true,
+    writeLabel: false, electionLabel: true, lostLabel: false,
+  },
+  2: {
     phone: true, agent: true, oracle: true, api: true, mongo: true, mongot: true,
     migrated: true, sql: true, batch: true, ftp: true, legacy: true,
     phoneLabel: true, agentLabel: true, directLabel: false, cdcLabel: true,
     writeLabel: false, electionLabel: true, lostLabel: false,
   },
-  2: {
+  3: {
     phone: true, agent: true, oracle: true, api: true, mongo: true, mongot: true,
     migrated: false, sql: true, batch: true, ftp: true, legacy: true,
     phoneLabel: true, agentLabel: true, directLabel: false, cdcLabel: true,
@@ -63,8 +63,8 @@ const VISIBLE = {
 };
 
 export function visibilityFor(phase) {
-  const key = phase === "live" ? "2" : String(phase);
-  return VISIBLE[key] || VISIBLE["2"];
+  const key = phase === "live" ? "3" : String(phase);
+  return VISIBLE[key] || VISIBLE["3"];
 }
 
 export const SAMPLE_TEXT = {

@@ -19,6 +19,23 @@ export function cpuPercent(stats) {
   return Math.round((cpuDelta / sysDelta) * cores * 1000) / 10;
 }
 
+// No CPU quota means the container may use every core the host scheduled for it.
+export function allowedCoreCount({ nanoCpus = 0, cpuQuota = 0, cpuPeriod = 0, onlineCpus = 0 } = {}) {
+  if (Number(nanoCpus) > 0) return Number(nanoCpus) / 1e9;
+  if (Number(cpuQuota) > 0) return Number(cpuQuota) / (Number(cpuPeriod) > 0 ? Number(cpuPeriod) : 100000);
+  if (Number(onlineCpus) > 0) return Number(onlineCpus);
+  return null;
+}
+
+// Share of the cores the container is allowed, from 0 to 100.
+export function cpuShare(rawPercent, cores) {
+  if (rawPercent == null || rawPercent === "") return null;
+  const raw = Number(rawPercent);
+  const count = Number(cores);
+  if (!Number.isFinite(raw) || !(count > 0)) return null;
+  return Math.max(0, Math.min(100, Math.round((raw / count) * 10) / 10));
+}
+
 export function customerId(index) {
   return `CA${String(index).padStart(8, "0")}`;
 }

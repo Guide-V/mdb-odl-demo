@@ -35,7 +35,7 @@ up-local:
 		'' \
 		'Open http://localhost:3000' \
 		'Kafka UI is http://localhost:8080' \
-		'Architecture keys: 1 Lift-only, 2 Phase 1, 3 Phase 2, 0 Live' \
+		'Architecture keys: 1 Phase 1, 2 Phase 2, 3 Phase 3, 0 Live' \
 		'Customer 360 API key: odl-demo' \
 		''
 

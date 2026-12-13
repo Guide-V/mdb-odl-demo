@@ -155,54 +155,49 @@ test("a member's vote comes from rs.conf, and votes 0 with priority 0 is read-on
   assert.equal(named.primary, true);
 });
 
-test("lift-only is Oracle, phase 1 adds the read-only ODL, phase 2 adds the outbox", () => {
+test("phase 1 keeps reads on Oracle until a channel flips, phase 2 moves them, phase 3 writes", () => {
   const live = base({
     activity: { phone: [now - 100], phoneMs: 80, phoneMsAt: now - 100 },
     load: { enabled: true, running: true, target: "oracle", latest: { oracleCpu: 90 } },
   });
-  const lift = applyPhase(live, "lift");
-  assert.equal(lift.topology, "lift");
-  assert.equal(lift.visible.oracle, true);
-  assert.equal(lift.visible.direct, true);
-  assert.equal(lift.visible.mongo, false);
-  assert.equal(lift.visible.api, false);
-  assert.equal(lift.visible.mongot, false);
-  assert.equal(lift.visible.cdc, false);
-  assert.equal(lift.visible.writeback, false);
-  assert.equal(lift.edges.direct.ms, 80);
-  assert.equal(lift.oracle.hot, true);
-  assert.match(lift.caption, /Lift-only/);
-  assert.match(lift.caption, /last night's file/);
-
-  const first = applyPhase(live, "1");
+  const first = applyPhase({ ...live, readPaths: { mytelco: "oracle", agent: "oracle" } }, "1");
   assert.equal(first.topology, "1");
+  assert.equal(first.visible.direct, true);
+  assert.equal(first.visible.phoneRead, false);
   assert.equal(first.visible.mongo, true);
   assert.equal(first.visible.cdc, true);
-  assert.equal(first.visible.mongot, true);
+  assert.equal(first.visible.sqlPath, false);
   assert.equal(first.visible.writeback, false);
-  assert.equal(first.visible.migrated, true);
-  assert.match(first.caption, /does not change/);
-  assert.match(first.caption, /feature flag/);
+  assert.equal(first.edges.direct.ms, 80);
+  assert.equal(first.oracle.hot, true);
+  assert.match(first.caption, /same JDBC driver/);
+  assert.match(first.caption, /last night's file/);
+
+  const flipped = applyPhase({ ...live, readPaths: { mytelco: "mongo", agent: "oracle" } }, "1");
+  assert.equal(flipped.visible.phoneRead, true);
+  assert.equal(flipped.visible.agentRead, false);
+  assert.equal(flipped.readPaths.mytelco, "mongo");
+  assert.equal(flipped.readPaths.agent, "oracle");
 
   const second = applyPhase(live, "2");
-  assert.equal(second.visible.writeback, true);
-  assert.equal(second.visible.cdc, true);
+  assert.equal(second.visible.mongo, true);
+  assert.equal(second.visible.sqlPath, true);
+  assert.equal(second.visible.writeback, false);
   assert.equal(second.visible.direct, false);
-  assert.match(second.caption, /one at a time/);
+  assert.equal(second.visible.migrated, true);
+  assert.match(second.caption, /SQL Interface/);
+
+  const third = applyPhase(live, "3");
+  assert.equal(third.visible.writeback, true);
+  assert.equal(third.visible.dataApi, true);
+  assert.equal(third.visible.direct, false);
+  assert.match(third.caption, /one at a time/);
   const asLive = applyPhase(live, "live");
   assert.equal(asLive.phase, "live");
-  assert.equal(asLive.topology, "2");
+  assert.equal(asLive.topology, "3");
   assert.equal(asLive.visible.writeback, true);
   assert.equal(applyPhase(live, "nope").phase, "live");
-  assert.equal(applyPhase(live, "3").phase, "live");
-  assert.equal(lift.visible.ftpPath, true);
-  assert.equal(lift.visible.sqlPath, false);
-  assert.equal(lift.visible.dataApi, false);
-  assert.equal(first.visible.sqlPath, true);
   assert.equal(first.visible.ftpPath, true);
-  assert.equal(first.visible.dataApi, false);
-  assert.equal(second.visible.dataApi, true);
-  assert.equal(second.visible.sqlPath, true);
 });
 
 test("search lights mongot and CDC flows only after a real projector batch", () => {

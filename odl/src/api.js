@@ -25,7 +25,11 @@ import { createFileStore, ftpGet, ftpPut, startFtp } from "./ftpd.js";
 import { queryBillingSql } from "./sqlbill.js";
 import { catalogSearchPipeline } from "./care.js";
 import { composePurchase } from "./purchase.js";
-import { applyPhase, buildArchitecture, normalizePhase, purchasePauses, readsOracle, withMemberConfig } from "./architecture.js";
+import {
+  applyPhase, billingFromFile, buildArchitecture, channelReadsOracle, normalizePhase,
+  normalizeReadPaths, purchasePauses, withMemberConfig,
+} from "./architecture.js";
+import { impactDelta, redoPerMinute } from "./impact.js";
 
 const uri = process.env.MONGODB_URI
   || "mongodb://admin:admin@127.0.0.1:27017/?directConnection=true&authSource=admin";
@@ -115,24 +119,25 @@ function unreachable() {
   return error;
 }
 
-async function liftOracleOpen() {
-  if (!readsOracle(demoPhase)) return;
+async function oracleIsDown() {
   const status = await drills.statusView();
   const phase = status.oracle?.phase;
-  if (phase === "down" || phase === "starting") throw unreachable();
+  return phase === "down" || phase === "starting";
+}
+
+async function careForChannel(accountId, channel) {
+  if (!channelReadsOracle(demoPhase, readPaths, channel)) return careFor(accountId);
+  if (await oracleIsDown()) throw unreachable();
+  try {
+    return await oracleCare(accountId);
+  } catch (error) {
+    if (error?.code === "unreachable") throw error;
+    throw unreachable();
+  }
 }
 
 async function careForPhase(accountId) {
-  if (readsOracle(demoPhase)) {
-    await liftOracleOpen();
-    try {
-      return await oracleCare(accountId);
-    } catch (error) {
-      if (error?.code === "unreachable") throw error;
-      throw unreachable();
-    }
-  }
-  return careFor(accountId);
+  return careForChannel(accountId, "mytelco");
 }
 
 async function nextAccountSeq(session) {
@@ -174,8 +179,8 @@ function summary(doc) {
 
 async function searchCustomers(q) {
   const query = String(q || "").trim();
-  if (readsOracle(demoPhase)) {
-    await liftOracleOpen();
+  if (channelReadsOracle(demoPhase, readPaths, "agent")) {
+    if (await oracleIsDown()) throw unreachable();
     const care = await oracleCare(PERSONA_ID);
     const name = care?.care?.name || "";
     const customers = query && name.includes(query)
@@ -202,13 +207,8 @@ async function searchCustomers(q) {
 }
 
 async function createPurchase(body) {
-  if (readsOracle(demoPhase)) {
-    await liftOracleOpen();
-    const error = new RequestError(409, "EX5007", "Lift-only does not take this purchase. The outbox arrives in phase 2.");
-    error.code = "later";
-    throw error;
-  }
   if (purchasePauses(demoPhase)) {
+    if (channelReadsOracle(demoPhase, readPaths, "mytelco") && await oracleIsDown()) throw unreachable();
     const error = new RequestError(409, "EX5007", "Purchases pause. Phase 1 has no outbox yet.");
     error.code = "paused";
     throw error;
@@ -250,8 +250,8 @@ async function createPurchase(body) {
 }
 
 async function claimPromo(accountId) {
-  if (readsOracle(demoPhase)) {
-    await liftOracleOpen();
+  if (channelReadsOracle(demoPhase, readPaths, "mytelco")) {
+    if (await oracleIsDown()) throw unreachable();
     let care;
     try {
       care = await oracleCare(accountId);
@@ -287,7 +287,9 @@ async function claimPromo(accountId) {
 }
 
 async function searchCatalog(q) {
-  if (readsOracle(demoPhase)) await liftOracleOpen();
+  if (channelReadsOracle(demoPhase, readPaths, "mytelco")) {
+    if (await oracleIsDown()) throw unreachable();
+  }
   const query = String(q || "").trim();
   if (!query) return { source: "search", results: [] };
   noteActivity("search");
@@ -532,6 +534,7 @@ await counters.updateOne(
 
 const activity = { phone: [], agent: [], search: [], phoneMs: null, phoneMsAt: null };
 let demoPhase = "live";
+let readPaths = { mytelco: "oracle", agent: "oracle" };
 const ftpStore = createFileStore();
 let ftpServer = null;
 const BILLING_FILE = "billing-CA00000020.csv";
@@ -586,6 +589,95 @@ async function loadSnapshot() {
   }
 }
 
+const CONNECT_URL = process.env.CONNECT_URL || "http://connect:8083";
+const CDC_SOURCE = "telco-oracle-source";
+let cdcImpact = null;
+let cdcMeasuring = false;
+
+async function redoBytes() {
+  let last;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    try {
+      const connection = await oracledb.getConnection({
+        user: "c##dbzuser",
+        password: process.env.DBZ_PASSWORD || "Dbz26ai1",
+        connectString: process.env.ORACLE_CDB_CONNECT_STRING || "oracle:1521/FREE",
+      });
+      try {
+        const result = await connection.execute(
+          "SELECT value FROM v$sysstat WHERE name = 'redo size'",
+          [],
+          { outFormat: oracledb.OUT_FORMAT_OBJECT },
+        );
+        const row = result.rows?.[0] || {};
+        return Number(row.VALUE ?? row.value);
+      } finally {
+        await connection.close();
+      }
+    } catch (error) {
+      last = error;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  }
+  throw last;
+}
+
+async function setCdcPaused(paused) {
+  const action = paused ? "pause" : "resume";
+  const response = await fetch(`${CONNECT_URL}/connectors/${CDC_SOURCE}/${action}`, { method: "PUT" });
+  if (!response.ok && response.status !== 202 && response.status !== 204) {
+    throw new Error(`CDC ${action} returned ${response.status}`);
+  }
+}
+
+function midpoint(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor((sorted.length - 1) / 2)];
+}
+
+async function sampleImpactWindow(ms = 15000) {
+  const redoStart = await redoBytes();
+  const started = Date.now();
+  const cpus = [];
+  const lats = [];
+  while (Date.now() - started < ms) {
+    const load = await loadSnapshot();
+    const cpu = load?.latest?.oracleCpu;
+    const latency = load?.latest?.oracleLatencyMs;
+    if (Number.isFinite(cpu)) cpus.push(cpu);
+    if (Number.isFinite(latency)) lats.push(latency);
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  const redoEnd = await redoBytes();
+  return {
+    cpu: midpoint(cpus),
+    latencyMs: midpoint(lats),
+    redoBytesPerMin: redoPerMinute(redoStart, redoEnd, Date.now() - started),
+    seconds: Math.round((Date.now() - started) / 1000),
+  };
+}
+
+async function measureCdcImpact() {
+  if (cdcMeasuring) return { status: "measuring", ...(cdcImpact || {}) };
+  cdcMeasuring = true;
+  try {
+    const running = await sampleImpactWindow();
+    await setCdcPaused(true);
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const paused = await sampleImpactWindow();
+    cdcImpact = {
+      status: "ready",
+      ...impactDelta(running, paused),
+      measuredAt: new Date().toISOString(),
+    };
+    return cdcImpact;
+  } finally {
+    await setCdcPaused(false).catch((error) => log(`CDC resume: ${error.message}`));
+    cdcMeasuring = false;
+  }
+}
+
 async function architectureSnapshot(phase = demoPhase) {
   const drill = await drills.statusView();
   const [members, load, projector] = await Promise.all([
@@ -594,16 +686,19 @@ async function architectureSnapshot(phase = demoPhase) {
     odl.collection("projector_state").findOne({ _id: "main" }, { projection: { updatedAt: 1 } }).catch(() => null),
   ]);
   const cdcAt = projector?.updatedAt ? new Date(projector.updatedAt).getTime() : null;
-  return applyPhase(buildArchitecture({
-    now: Date.now(),
-    members,
-    drill,
-    orders: drill.orders || {},
-    load,
-    activity,
-    cdcAt,
-    legacy: legacyState,
-  }), phase);
+  return applyPhase({
+    ...buildArchitecture({
+      now: Date.now(),
+      members,
+      drill,
+      orders: drill.orders || {},
+      load,
+      activity,
+      cdcAt,
+      legacy: legacyState,
+    }),
+    readPaths,
+  }, phase);
 }
 
 function ftpOptions() {
@@ -643,7 +738,7 @@ function fileReport(stored) {
 }
 
 async function billingReport(phase = demoPhase) {
-  if (readsOracle(phase)) {
+  if (billingFromFile(phase)) {
     if (!ftpStore.read(BILLING_FILE)) await exportBilling("last-night");
     const stored = parseBillingCsv(await ftpGet(ftpOptions(), BILLING_FILE));
     legacyState.ftp = stored;
@@ -782,8 +877,26 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/architecture/phase") {
       const body = await readJson(req);
-      demoPhase = normalizePhase(body.phase);
+      const next = normalizePhase(body.phase);
+      if (next === "1" && demoPhase !== "1") readPaths = { mytelco: "oracle", agent: "oracle" };
+      demoPhase = next;
       send(res, 200, await architectureSnapshot(demoPhase));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/architecture/reads") {
+      const body = await readJson(req);
+      const channel = body.channel === "agent" ? "agent" : body.channel === "mytelco" ? "mytelco" : null;
+      const path = body.path === "mongo" ? "mongo" : body.path === "oracle" ? "oracle" : null;
+      if (!channel || !path) {
+        send(res, 400, { message: "channel is mytelco or agent, and path is oracle or mongo" });
+        return;
+      }
+      readPaths = { ...readPaths, [channel]: path };
+      send(res, 200, await architectureSnapshot(demoPhase));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/cdc/impact") {
+      send(res, 200, await measureCdcImpact());
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/app/catalog") {
@@ -825,7 +938,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/agent/customer") {
       const id = url.searchParams.get("id") || PERSONA_ID;
-      const home = await careForPhase(id);
+      const home = await careForChannel(id, "agent");
       if (!home) {
         send(res, 404, { message: "Customer was not found" });
         return;
