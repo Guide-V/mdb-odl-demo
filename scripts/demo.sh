@@ -285,8 +285,21 @@ ensure_sql_tools() {
     curl -fL --retry 3 -o "${jar}" https://repo1.maven.org/maven2/org/mongodb/mongodb-jdbc/4.0.3/mongodb-jdbc-4.0.3-all.jar
   fi
   if [ ! -s "${schema}" ]; then
-    echo "Downloading the MongoDB SQL Schema Builder."
-    curl -fL --retry 3 -o "${schema}" https://downloads.mongodb.org/mongodb-schema-manager/x86_64/linux/openssl3/mongodb-schema-manager-v2.0.1
+    local os arch url
+    os="$(uname -s)"
+    arch="$(uname -m)"
+    case "${os}:${arch}" in
+      Darwin:arm64)
+        url="https://downloads.mongodb.org/mongodb-schema-manager/arm64/macos/mongodb-schema-manager-v2.0.1" ;;
+      Darwin:x86_64)
+        url="https://downloads.mongodb.org/mongodb-schema-manager/x86_64/macos/mongodb-schema-manager-v2.0.1" ;;
+      Linux:aarch64|Linux:arm64)
+        url="https://downloads.mongodb.org/mongodb-schema-manager/arm64/linux/openssl3/mongodb-schema-manager-v2.0.1" ;;
+      *)
+        url="https://downloads.mongodb.org/mongodb-schema-manager/x86_64/linux/openssl3/mongodb-schema-manager-v2.0.1" ;;
+    esac
+    echo "Downloading the MongoDB SQL Schema Builder for ${os} ${arch}."
+    curl -fL --retry 3 -o "${schema}" "${url}"
     chmod +x "${schema}"
   fi
   if [ ! -s "${dir}/LegacyQuery.class" ]; then

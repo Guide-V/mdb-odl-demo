@@ -84,7 +84,7 @@ make down                     # stop, keep the data
 make reset                    # stop and delete the data volumes
 ```
 
-`make` is the short way. It calls `./scripts/demo.sh`. The first `up` downloads the MongoDB JDBC driver into `odl/sql/mongodb-jdbc-4.0.3-all.jar` and the SQL Schema Builder into `cache/sql/mongodb-schema-manager`, then generates the `customer360` SQL schema if it is missing. Later runs reuse those files.
+`make` is the short way. It calls `./scripts/demo.sh`. The first `up` downloads the MongoDB JDBC driver into `odl/sql/mongodb-jdbc-4.0.3-all.jar` and the SQL Schema Builder for this machine into `cache/sql/mongodb-schema-manager`, then generates the `customer360` SQL schema if it is missing. Later runs reuse those files.
 
 `./scripts/demo.sh sql` opens SQL*Plus as CPDB. That is Oracle. The MongoDB SQL read and the Customer 360 API are HTTP calls on port 3000. There is no `demo.sh` subcommand for them.
 
