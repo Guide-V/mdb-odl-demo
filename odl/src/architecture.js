@@ -41,6 +41,7 @@ export function buildArchitecture({
   load = {},
   activity = {},
   cdcAt = null,
+  cdcDown = false,
   legacy = {},
 } = {}) {
   const mongo = drill.mongo || {};
@@ -120,7 +121,7 @@ export function buildArchitecture({
         ms: phoneFresh ? Math.round(activity.phoneMs) : null,
       },
       agentRead: { flowing: agentReads > 0, count: agentReads },
-      cdc: { flowing: cdcFlowing, ageMs: cdcAge },
+      cdc: { flowing: cdcFlowing && !cdcDown, ageMs: cdcAge, down: Boolean(cdcDown) },
       writeback: { tone: waiting ? "waiting" : "synced", retrying, pending, lost },
       search: { lit: searchLit },
       export: {
