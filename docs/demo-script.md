@@ -76,7 +76,7 @@ Press **1** before you say anything about the picture.
 
 **Click.** *Peak night*. If the spike is not already on the ODL, press **Serve this spike from the ODL**. Press **Add a node**.
 
-**Say.** "A fourth member joins the set. Reads spread across the secondaries. Say this plainly: that is a wider replica set. It is not sharding."
+**Say.** "A fourth member joins as read-only, with no vote. The voters stay mongo1, mongo2, and mongo3, an odd number, so this node cannot become primary. It adds read capacity. It does not change the election, and it is not sharding."
 
 **Tap.** Claim promo again. She is still fast.
 

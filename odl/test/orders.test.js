@@ -24,12 +24,38 @@ test("container names only cover the demo nodes", () => {
   assert.equal(containerName("kafka:9092"), null);
 });
 
-test("adding a node bumps the replica set version once", () => {
-  const config = { version: 3, members: [{ _id: 0, host: "mongo1:27017" }, { _id: 2, host: "mongo3:27017" }] };
+test("the fourth node joins with no vote and cannot be elected", () => {
+  const config = {
+    version: 3,
+    members: [
+      { _id: 0, host: "mongo1:27017", priority: 2, votes: 1 },
+      { _id: 2, host: "mongo3:27017", priority: 1, votes: 1 },
+    ],
+  };
   const next = configWithNode(config, "mongo4:27017");
+  const fourth = next.members.find((member) => member.host === "mongo4:27017");
   assert.equal(next.version, 4);
-  assert.equal(next.members[2]._id, 3);
-  assert.equal(configWithNode(next, "mongo4:27017").members.length, 3);
+  assert.equal(fourth._id, 3);
+  assert.equal(fourth.priority, 0);
+  assert.equal(fourth.votes, 0);
+  assert.equal(next.members[0].votes, 1);
+  const again = configWithNode(next, "mongo4:27017");
+  assert.equal(again.version, 4);
+  assert.equal(again.members.length, 3);
+
+  const voting = {
+    version: 8,
+    members: [
+      { _id: 0, host: "mongo1:27017", priority: 2, votes: 1 },
+      { _id: 3, host: "mongo4:27017", priority: 1, votes: 1 },
+    ],
+  };
+  const fixed = configWithNode(voting, "mongo4:27017");
+  assert.equal(fixed.version, 9);
+  const corrected = fixed.members.find((member) => member.host === "mongo4:27017");
+  assert.equal(corrected.priority, 0);
+  assert.equal(corrected.votes, 0);
+  assert.equal(fixed.members[0].priority, 2);
 });
 
 test("primary and down members come from replSetGetStatus", () => {

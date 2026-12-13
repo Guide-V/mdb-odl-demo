@@ -13,6 +13,21 @@ export function memberId(name) {
   return host || null;
 }
 
+// rs.conf() is the source of votes and priority. A missing field is MongoDB's
+// default of 1. No config document means the snapshot does not invent a role.
+export function withMemberConfig(statusMembers, configMembers) {
+  const byHost = new Map((configMembers || []).map((member) => [member.host, member]));
+  return (statusMembers || []).map((member) => {
+    const config = byHost.get(member.name);
+    if (!config) return { ...member, votes: null, priority: null };
+    return {
+      ...member,
+      votes: Number.isFinite(config.votes) ? config.votes : 1,
+      priority: Number.isFinite(config.priority) ? config.priority : 1,
+    };
+  });
+}
+
 export function recentCount(stamps, now, windowMs = READ_WINDOW_MS) {
   return (stamps || []).filter((stamp) => now - stamp >= 0 && now - stamp <= windowMs).length;
 }
@@ -56,11 +71,16 @@ export function buildArchitecture({
     const id = memberId(member.name);
     if (!id || !/^mongo[1-4]$/.test(id)) continue;
     const down = mongo.phase === "electing" && member.name === mongo.stoppedHost;
+    const votes = Number.isFinite(member.votes) ? member.votes : null;
+    const priority = Number.isFinite(member.priority) ? member.priority : null;
     viewMembers.push({
       id,
       state: down ? "DOWN" : (member.stateStr || "unknown"),
       health: down ? 0 : (member.health ?? 0),
       primary: !down && member.stateStr === "PRIMARY",
+      votes,
+      priority,
+      readOnly: votes === 0 && priority === 0,
       reads: readsByMember[id] || 0,
     });
   }

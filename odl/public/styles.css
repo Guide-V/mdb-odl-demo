@@ -145,6 +145,7 @@ body.layout-ops .stage { grid-template-columns: 1fr; }
 .arch-node rect { fill: #fffdf8; stroke: #d9d0c0; stroke-width: 1.5; }
 .arch-node.cluster > rect { fill: #f3f7f4; }
 .arch-title { font-size: 15px; font-weight: 700; fill: #14211c; }
+.arch-title.compact { font-size: 13px; }
 .arch-sub, .arch-extra { font-size: 12px; fill: #5e6b65; }
 .arch-edge { fill: none; stroke: #c8bfb0; stroke-width: 1.6; }
 .arch-edge.flowing { stroke: #1c6b44; }

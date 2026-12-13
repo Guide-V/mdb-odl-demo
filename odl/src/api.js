@@ -22,7 +22,7 @@ import { ensureCatalog } from "./catalog.js";
 import { PERSONA_ID, legacyCustomer, promoOffer, selfCareView } from "./care.js";
 import { catalogSearchPipeline } from "./care.js";
 import { composePurchase } from "./purchase.js";
-import { applyPhase, buildArchitecture, normalizePhase } from "./architecture.js";
+import { applyPhase, buildArchitecture, normalizePhase, withMemberConfig } from "./architecture.js";
 
 const uri = process.env.MONGODB_URI
   || "mongodb://admin:admin@127.0.0.1:27017/?directConnection=true&authSource=admin";
@@ -498,8 +498,12 @@ function rememberPhoneMs(ms) {
 async function replicaMembers(mongo) {
   if (mongo?.phase === "electing") return lastMembers;
   try {
-    const status = await client.db("admin").command({ replSetGetStatus: 1 });
-    if (Array.isArray(status.members) && status.members.length) lastMembers = status.members;
+    const [status, config] = await Promise.all([
+      client.db("admin").command({ replSetGetStatus: 1 }),
+      client.db("admin").command({ replSetGetConfig: 1 }).catch(() => null),
+    ]);
+    const merged = withMemberConfig(status.members, config?.config?.members);
+    if (merged.length) lastMembers = merged;
   } catch {
     // Keep the last roster. The mapper marks the stopped member during an election.
   }

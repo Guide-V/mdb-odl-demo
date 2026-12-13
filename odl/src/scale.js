@@ -108,8 +108,22 @@ export async function addFourthMember(client, uri) {
   const current = await client.db("admin").command({ replSetGetConfig: 1 });
   const next = configWithNode(current.config, HOST);
   const added = next.members.length !== current.config.members.length;
-  if (added) {
-    await client.db("admin").command({ replSetReconfig: next });
+  const changed = next.version !== current.config.version;
+  if (changed) {
+    try {
+      await client.db("admin").command({ replSetReconfig: next });
+    } catch (error) {
+      const confirmed = await client.db("admin").command({ replSetGetConfig: 1 }).catch(() => null);
+      const landed = (confirmed?.config?.members || []).find((member) => member.host === HOST);
+      if (landed?.votes !== 0 || landed?.priority !== 0) throw error;
+    }
+  }
+  const confirmed = await client.db("admin").command({ replSetGetConfig: 1 });
+  const configured = (confirmed.config?.members || []).find((member) => member.host === HOST);
+  const votes = Number.isFinite(configured?.votes) ? configured.votes : null;
+  const priority = Number.isFinite(configured?.priority) ? configured.priority : null;
+  if (votes !== 0 || priority !== 0) {
+    throw new Error(`mongo4 must join with votes 0 and priority 0, got votes ${votes} priority ${priority}`);
   }
   const deadline = Date.now() + 40000;
   let state = "STARTUP";
@@ -117,8 +131,18 @@ export async function addFourthMember(client, uri) {
     const status = await client.db("admin").command({ replSetGetStatus: 1 });
     const member = (status.members || []).find((item) => item.name === HOST);
     state = member?.stateStr || "missing";
-    if (state === "SECONDARY" || state === "PRIMARY") {
-      return { host: HOST, state, added, members: status.members.length };
+    // priority 0 means this member cannot be primary. Wait until it is serving reads.
+    if (state === "SECONDARY") {
+      return {
+        host: HOST,
+        state,
+        added,
+        reconfigured: changed,
+        votes,
+        priority,
+        readOnly: true,
+        members: status.members.length,
+      };
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }

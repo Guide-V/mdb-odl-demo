@@ -152,11 +152,18 @@ function memberPill(member) {
     transform: `translate(${slot[0]} ${slot[1]})`,
   });
   group.append(svg("rect", { width: "190", height: "72", rx: "10" }));
-  group.append(label(member.id, 12, 24, "arch-title"));
-  const state = member.primary ? "Primary" : memberLabel(member.state);
-  group.append(label(state, 12, 44, "arch-sub"));
-  const reads = member.reads ? `${member.reads} reads` : "";
-  group.append(label(reads, 12, 62, "arch-extra"));
+  if (member.readOnly) {
+    group.append(label(`${member.id} · Read-only`, 12, 22, "arch-title compact"));
+    group.append(label("no vote", 12, 42, "arch-sub"));
+    const detail = member.reads ? `${member.reads} reads` : memberLabel(member.state);
+    group.append(label(detail, 12, 60, "arch-extra"));
+  } else {
+    group.append(label(member.id, 12, 24, "arch-title"));
+    const state = member.primary ? "Primary" : memberLabel(member.state);
+    group.append(label(state, 12, 44, "arch-sub"));
+    const reads = member.reads ? `${member.reads} reads` : "";
+    group.append(label(reads, 12, 62, "arch-extra"));
+  }
   return group;
 }
 

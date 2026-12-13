@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyPhase, buildArchitecture, memberId, recentCount } from "../src/architecture.js";
+import { applyPhase, buildArchitecture, memberId, recentCount, withMemberConfig } from "../src/architecture.js";
 
 const now = 1_000_000;
 
@@ -121,8 +121,38 @@ test("a fourth member appears with its state and its share of reads", () => {
   const fourth = view.members.find((member) => member.id === "mongo4");
   assert.equal(fourth.state, "STARTUP2");
   assert.equal(fourth.reads, 12);
+  assert.equal(fourth.readOnly, false);
+  assert.equal(fourth.votes, null);
   assert.equal(view.members.length, 4);
   assert.equal(view.load.spread, true);
+});
+
+test("a member's vote comes from rs.conf, and votes 0 with priority 0 is read-only", () => {
+  const members = withMemberConfig(
+    [
+      { name: "mongo1:27017", stateStr: "PRIMARY", health: 1 },
+      { name: "mongo2:27017", stateStr: "SECONDARY", health: 1 },
+      { name: "mongo4:27017", stateStr: "SECONDARY", health: 1 },
+    ],
+    [
+      { host: "mongo1:27017", priority: 2, votes: 1 },
+      { host: "mongo2:27017", priority: 1 },
+      { host: "mongo4:27017", priority: 0, votes: 0 },
+    ],
+  );
+  const view = base({ members });
+  const fourth = view.members.find((member) => member.id === "mongo4");
+  assert.equal(fourth.votes, 0);
+  assert.equal(fourth.priority, 0);
+  assert.equal(fourth.readOnly, true);
+  assert.equal(fourth.primary, false);
+  const voter = view.members.find((member) => member.id === "mongo2");
+  assert.equal(voter.votes, 1);
+  assert.equal(voter.priority, 1);
+  assert.equal(voter.readOnly, false);
+  const named = view.members.find((member) => member.id === "mongo1");
+  assert.equal(named.readOnly, false);
+  assert.equal(named.primary, true);
 });
 
 test("phase 1 is Oracle only, phase 2 adds CDC reads, phase 3 adds the outbox", () => {

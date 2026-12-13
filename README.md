@@ -11,7 +11,7 @@ Two stages sit behind that screen:
 | **1 · Read-only ODL** | Every change in the legacy CustomerProfileDB tables streams through Debezium → Kafka → MongoDB and becomes one Customer 360 document. Call-centre lookups by mobile, national ID or account number are a single indexed read, side by side with the legacy 8-join Oracle query. | System of record, unchanged |
 | **2 · Read-write ODL** | The modernised **Create Customer Account v3** endpoint (legacy route and error contract, as converted by AMP) commits to MongoDB first. A transactional outbox writes the same rows back into Oracle CPDB. Debezium then captures them, which closes the loop. Writes keep working while Oracle is down. | Still updated, asynchronously |
 
-Everything runs in Docker Compose: Oracle AI Database 26ai Free (`container-registry.oracle.com/database/free:latest`, Release 23.26.4.0.0), Kafka (KRaft), Kafka Connect (Debezium + MongoDB connector), a 3-node MongoDB 8.3 community replica set (a fourth node is added live) with community `mongot` for Search, and a small Node.js ODL service with a web UI.
+Everything runs in Docker Compose: Oracle AI Database 26ai Free (`container-registry.oracle.com/database/free:latest`, Release 23.26.4.0.0), Kafka (KRaft), Kafka Connect (Debezium + MongoDB connector), a 3-node MongoDB 8.3 community replica set (a fourth, read-only, non-voting node is added live) with community `mongot` for Search, and a small Node.js ODL service with a web UI.
 
 Name search is MongoDB Search on that `mongot`, with the `lucene.thai` analyzer. Sharding is not running here. Widening the replica set spreads reads. Splitting the data is still the Atlas story, and the screen says so.
 
@@ -79,7 +79,7 @@ The click-by-click script is `docs/demo-script.md`. The room watches อัง's
 
 **2 · Call centre.** Search `อัง`. The card is the same document as the phone. A later purchase shows up on both without a reload.
 
-**3 · The three phases.** Open **Architecture**. Phase 1 is the lift and shift: her tap is the Oracle join, and the spike heats that same database. Phase 2 is the read-only ODL: CDC feeds MongoDB, the new channels read it, and the migrated app is unchanged. Phase 3 is Y-loading: the outbox, the election, and a fourth replica-set member. Live is this laptop running phase 3. Keys 1, 2, 3, and 0. RAC could absorb the spike too. It would not be ready by Friday.
+**3 · The three phases.** Open **Architecture**. Phase 1 is the lift and shift: her tap is the Oracle join, and the spike heats that same database. Phase 2 is the read-only ODL: CDC feeds MongoDB, the new channels read it, and the migrated app is unchanged. Phase 3 is Y-loading: the outbox, the election among the three voters, and a fourth read-only member with no vote. Live is this laptop running phase 3. Keys 1, 2, 3, and 0. RAC could absorb the spike too. It would not be ready by Friday.
 
 **4 · Kill primary.** The election timer is on the right. Her phone keeps the last screen, with at most a brief retry, and no error page. Restore the node when the room has seen the new primary.
 
@@ -87,7 +87,7 @@ The click-by-click script is `docs/demo-script.md`. The room watches อัง's
 
 **6 · A tile with no release.** **Add eSIM / 5G add-on** on the document. A new tile appears on her phone. Oracle's tables do not change shape.
 
-**7 · Add a node.** On peak night, add a fourth MongoDB node. Say that this widens the replica set and is not sharding. She claims the promo again and is still fast.
+**7 · Add a node.** On peak night, add a fourth MongoDB node as a read-only member with no vote (`votes: 0`, `priority: 0`). The voters stay three, an odd number, so the node adds read capacity and an election cannot choose it. Say that this is not sharding. She claims the promo again and is still fast.
 
 **8 · The path from here.** Read offload, writes through the ODL, retire one legacy module at a time. A second region is Data Guard or GoldenGate on one side and another replica set or Atlas global clusters on the other. This laptop is one region. The slide outline that matches this screen is `docs/closing-outline.md`.
 
@@ -107,7 +107,7 @@ The Create Account form, the legacy error contract (`422 EB0048`, `422 EB0698`, 
 
 | Area | Demo | Production direction |
 |---|---|---|
-| MongoDB | 3-node MongoDB 8.3 community replica set, plus a fourth node added live, and one `mongot` (`mongodb/mongodb-community-search`) for Search with `lucene.thai` | Enterprise Advanced or Atlas when you want sharding, global clusters, or a managed Search deployment |
+| MongoDB | 3-node MongoDB 8.3 community replica set, plus a fourth read-only non-voting node added live, and one `mongot` (`mongodb/mongodb-community-search`) for Search with `lucene.thai` | Enterprise Advanced or Atlas when you want sharding, global clusters, or a managed Search deployment |
 | Kafka | Single KRaft broker + Kafka Connect | The customer's existing Kafka platform; RF=3; schema registry (Avro/Protobuf) |
 | CDC | Debezium LogMiner, `online_catalog` strategy | Debezium LogMiner/XStream, or Oracle GoldenGate if already licensed; size redo/archive log retention for snapshot and catch-up |
 | Projection | Node.js change-stream worker | The same pattern, or Atlas Stream Processing / Kafka Streams; add DLQ, metrics and alerts |

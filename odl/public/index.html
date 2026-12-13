@@ -55,7 +55,7 @@
       </div>
       <aside class="hood">
         <h2>Under the hood</h2>
-        <p>This drawing is <code>GET /api/architecture</code>. Phase 1 sends her tap through the Oracle join. Phases 2 and 3 read the Customer 360 document. Oracle CPU comes from the load generator. The primary comes from <code>replSetGetStatus</code>. The outbox count is the same one the failure panel uses. CDC lights up only when the projector has applied a batch in the last few seconds.</p>
+        <p>This drawing is <code>GET /api/architecture</code>. Phase 1 sends her tap through the Oracle join. Phases 2 and 3 read the Customer 360 document. Oracle CPU comes from the load generator. The primary comes from <code>replSetGetStatus</code>. Each member's vote and priority come from <code>replSetGetConfig</code>. The fourth node joins with votes 0 and priority 0: the voters stay an odd three, and it adds read capacity without changing an election. The outbox count is the same one the failure panel uses. CDC lights up only when the projector has applied a batch in the last few seconds.</p>
       </aside>
       <article class="sheet arch-sheet">
         <header>
@@ -144,7 +144,7 @@
       </div>
       <aside class="hood">
         <h2>Under the hood</h2>
-        <p>The search box runs <code>$search</code> with <code>lucene.thai</code> on <code>customer360.name</code>. The card underneath is the same view the phone renders: plan, lines, bill, and any purchase still <code>RETRYING</code> in the outbox. Nothing here is a second copy.</p>
+        <p>The search box runs <code>$search</code> with <code>lucene.thai</code> on <code>customer360.name</code>. The card underneath is the same view the phone renders: plan, lines, bill, and any purchase still <code>RETRYING</code> in the outbox. Nothing here is a second copy. The set behind this read has three voting members. mongo4, once it has joined, is read-only and has no vote, so it can serve this search and cannot be elected.</p>
       </aside>
       <article class="sheet">
         <header>
@@ -296,7 +296,7 @@
         </div>
         <svg id="load-chart" viewBox="0 0 640 170" role="img" aria-label="Oracle CPU and read throughput"></svg>
         <p class="legend"><i class="swatch cpu"></i> Oracle CPU, one core is 100 <i class="swatch ops"></i> Reads per second on the side serving the spike</p>
-        <p id="scale-note" class="hint">Adding a node widens the replica set and spreads reads across secondaries. It does not split the data. Sharding, which does, is the Atlas story.</p>
+        <p id="scale-note" class="hint">Adding a node adds a read-only member with no vote. The voters stay mongo1, mongo2, and mongo3, an odd number, so the new node adds read capacity and cannot be elected. It does not split the data. Sharding, which does, is the Atlas story.</p>
         <p id="node-reads" class="odl-status"></p>
       </article>
     </section>
@@ -308,7 +308,7 @@
       </div>
       <aside class="hood">
         <h2>Under the hood</h2>
-        <p>Kill sends <code>SIGKILL</code> to the current primary container. The timer stops when a survivor's <code>hello</code> reports a different primary. <code>electionTimeoutMillis</code> is 4 seconds. Killing Oracle does not touch the Customer 360 read. New accounts stay in the outbox as <code>RETRYING</code> and <code>MERGE</code> when the listener is back. Lost counts an accepted order that is neither synced, pending, nor retrying.</p>
+        <p>Kill sends <code>SIGKILL</code> to the current primary container. The timer stops when a survivor's <code>hello</code> reports a different primary. The voters are mongo1, mongo2, and mongo3. mongo4 is read-only, with votes 0 and priority 0, so an election cannot choose it and the voting count stays odd. <code>electionTimeoutMillis</code> is 4 seconds. Killing Oracle does not touch the Customer 360 read. New accounts stay in the outbox as <code>RETRYING</code> and <code>MERGE</code> when the listener is back. Lost counts an accepted order that is neither synced, pending, nor retrying.</p>
       </aside>
       <article class="sheet">
         <header>
@@ -325,7 +325,7 @@
         <article class="sheet">
           <header>
             <h2>MongoDB primary</h2>
-            <p class="hint" id="mongo-caption">Three nodes. One can disappear and the set still has a majority.</p>
+            <p class="hint" id="mongo-caption">Three voting members. One can disappear and the set still has a majority. A fourth node is read-only and has no vote, so it adds reads and cannot become primary.</p>
           </header>
           <div class="peak-actions">
             <button type="button" id="btn-kill-primary">Kill primary</button>

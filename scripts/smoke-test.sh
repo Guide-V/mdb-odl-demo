@@ -287,6 +287,13 @@ status="$(code_of POST /customer-account/v3/customer/accounts \
 expect 422 EB0698 "Failed Qualification"
 
 echo "== failure drills =="
+# A previous run may have left mongo4 able to be elected. Correct that before the drill.
+curl -sf -X POST "$BASE/api/scale/node" >"$WORK/scale.json" || fail "could not make mongo4 read-only $(cat "$WORK/scale.json" 2>/dev/null)"
+[[ "$(jq -r '.votes' "$WORK/scale.json")" == "0" && "$(jq -r '.priority' "$WORK/scale.json")" == "0" ]] \
+  || fail "mongo4 config before the election: $(cat "$WORK/scale.json")"
+[[ "$(jq -r '.state' "$WORK/scale.json")" == "SECONDARY" ]] \
+  || fail "mongo4 was $(jq -r '.state' "$WORK/scale.json") before the election"
+curl -sf -X POST -H "content-type: application/json" -d '{"running":false,"target":"odl"}' "$BASE/api/load" >/dev/null || true
 curl -sf -X POST "$BASE/api/drills/kill-primary" >/dev/null || fail "kill primary failed"
 election=""
 for _ in $(seq 1 50); do
@@ -307,7 +314,10 @@ echo "ok: primary election ${election}ms, lost ${lost}"
 curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
 [[ "$(jq -r '.mongo.electionMs' "$WORK/arch.json")" == "$election" ]] || fail "architecture election was $(jq -r '.mongo.electionMs' "$WORK/arch.json")"
 primary="$(jq -r '.mongo.primary' "$WORK/arch.json")"
-[[ "$primary" == mongo* ]] || fail "architecture primary '$primary'"
+[[ "$primary" == mongo1 || "$primary" == mongo2 || "$primary" == mongo3 ]] \
+  || fail "election picked '$primary'; mongo4 must not become primary"
+jq -e '.members[] | select(.id == "mongo4" and .votes == 0 and .priority == 0 and .readOnly == true and .primary == false)' "$WORK/arch.json" >/dev/null \
+  || fail "mongo4 was eligible during the election: $(jq -c '.members' "$WORK/arch.json")"
 jq -e --arg id "$primary" '.members[] | select(.id == $id and .primary == true)' "$WORK/arch.json" >/dev/null \
   || fail "architecture primary marker missing"
 echo "ok: architecture primary $primary after election ${election}ms"
@@ -399,13 +409,39 @@ echo "ok: architecture write-back drained, lost 0"
 
 echo "== add a node =="
 curl -sf -X POST "$BASE/api/scale/node" >"$WORK/scale.json" || fail "add node failed $(cat "$WORK/scale.json" 2>/dev/null)"
-[[ "$(jq -r '.state' "$WORK/scale.json")" == "SECONDARY" || "$(jq -r '.state' "$WORK/scale.json")" == "PRIMARY" ]] \
+[[ "$(jq -r '.state' "$WORK/scale.json")" == "SECONDARY" ]] \
   || fail "mongo4 is $(jq -r '.state' "$WORK/scale.json")"
-echo "ok: $(jq -r '.host' "$WORK/scale.json") joined as $(jq -r '.state' "$WORK/scale.json")"
+[[ "$(jq -r '.votes' "$WORK/scale.json")" == "0" && "$(jq -r '.priority' "$WORK/scale.json")" == "0" ]] \
+  || fail "mongo4 votes/priority: $(cat "$WORK/scale.json")"
+echo "ok: $(jq -r '.host' "$WORK/scale.json") joined as read-only secondary, votes 0 priority 0"
+conf="$(./scripts/demo.sh mongo 'const m = rs.conf().members.find((member) => member.host === "mongo4:27017"); print(m ? (m.votes + " " + m.priority) : "missing");')"
+[[ "$conf" == *"0 0"* ]] || fail "rs.conf mongo4 is ${conf}"
+echo "ok: rs.conf mongo4 votes 0 priority 0"
 curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
-jq -e '.members[] | select(.id == "mongo4" and (.state == "SECONDARY" or .state == "PRIMARY"))' "$WORK/arch.json" >/dev/null \
+jq -e '.members[] | select(.id == "mongo4" and .votes == 0 and .priority == 0 and .readOnly == true and .state == "SECONDARY" and .primary == false)' "$WORK/arch.json" >/dev/null \
   || fail "architecture mongo4 is $(jq -c '.members' "$WORK/arch.json")"
-echo "ok: architecture shows mongo4 in the set"
+echo "ok: architecture shows mongo4 read-only with no vote"
+curl -sf -X POST -H "content-type: application/json" -d '{"running":false,"target":"odl"}' "$BASE/api/load" >/dev/null || true
+curl -sf -X POST "$BASE/api/drills/kill-primary" >/dev/null || fail "kill primary after mongo4 failed"
+fourth_election=""
+for _ in $(seq 1 50); do
+  curl -sf "$BASE/api/drills" >"$WORK/drill.json"
+  if [[ "$(jq -r '.mongo.phase' "$WORK/drill.json")" == "serving" ]]; then
+    fourth_election="$(jq -r '.mongo.electionMs' "$WORK/drill.json")"
+    break
+  fi
+  sleep 0.4
+done
+[[ "$fourth_election" =~ ^[0-9]+$ ]] || fail "election after mongo4 did not finish"
+curl -sf -X POST "$BASE/api/drills/restore-mongo" >/dev/null || fail "restore mongo after the fourth-node election failed"
+sleep 1
+curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
+fourth_primary="$(jq -r '.mongo.primary' "$WORK/arch.json")"
+[[ "$fourth_primary" == mongo1 || "$fourth_primary" == mongo2 || "$fourth_primary" == mongo3 ]] \
+  || fail "election after mongo4 picked '$fourth_primary'"
+jq -e '.members[] | select(.id == "mongo4" and .primary == false and .votes == 0 and .priority == 0)' "$WORK/arch.json" >/dev/null \
+  || fail "mongo4 changed role during the election: $(jq -c '.members' "$WORK/arch.json")"
+echo "ok: election after mongo4 ${fourth_election}ms, primary ${fourth_primary}"
 require_search "สมชาย" "สมชาย" "search after the fourth node joined"
 
 echo "== offline =="

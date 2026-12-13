@@ -493,7 +493,10 @@ function paintLoad(body) {
   }
   const latestNodes = latest.nodes || {};
   const nodeText = Object.entries(latestNodes)
-    .map(([host, ops]) => `${host.split(":")[0]} ${ops}/s`)
+    .map(([host, ops]) => {
+      const name = host.split(":")[0];
+      return `${name === "mongo4" ? "mongo4 read-only, no vote" : name} ${ops}/s`;
+    })
     .join(" · ");
   $("node-reads").textContent = nodeText
     ? `${body.spread || latest.spread ? "Reads spread across secondaries" : "Reads pinned to one secondary"}: ${nodeText}`
@@ -542,7 +545,10 @@ $("btn-scale").addEventListener("click", async () => {
     $("scale-note").textContent = body.message || "The node did not join.";
     return;
   }
-  $("scale-note").textContent = `${body.host} is ${body.state}. Reads now spread across secondaries. This is not sharding. The data is still one copy. Sharding is the Atlas story.`;
+  const quiet = body.votes === 0 && body.priority === 0;
+  $("scale-note").textContent = quiet
+    ? `${body.host} is ${body.state}. Read-only, no vote. The voters stay an odd number, so this node adds read capacity and cannot be elected. This is not sharding.`
+    : `${body.host} is ${body.state}. Reads now spread across secondaries. This is not sharding. The data is still one copy. Sharding is the Atlas story.`;
   refreshLoad();
 });
 
