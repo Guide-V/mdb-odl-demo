@@ -1,7 +1,7 @@
 // The two stand-in legacy apps. Phase 1 reads the FTP file. From phase 2 the
 // billing report uses the SQL Interface. Phase 3's case tool calls the API.
 
-const PERSONA = "CA00000020";
+const LEGACY_PERSONA = "CA00000020";
 
 function legacyText(id, text) {
   const node = document.getElementById(id);
@@ -34,7 +34,7 @@ async function refreshLegacy() {
     return;
   }
   try {
-    const response = await fetch(`/api/v1/customers/${PERSONA}`, { headers: { "x-api-key": "odl-demo" } });
+    const response = await fetch(`/api/v1/customers/${LEGACY_PERSONA}`, { headers: { "x-api-key": "odl-demo" } });
     if (!response.ok) {
       legacyText("legacy-case-via", "The API refused the call.");
       return;
