@@ -1,23 +1,24 @@
 // Live architecture diagram. The picture is a rendering of /api/architecture.
 // Dots are added only while that payload says the path is actually moving.
+import { LABELS, MEMBER_SLOTS, NODES, VIEWBOX } from "./diagram-layout.js";
 
 const NS = "http://www.w3.org/2000/svg";
 
 const EDGES = {
-  phoneRead: "M 214 70 C 250 70, 270 108, 300 118",
-  agentRead: "M 214 178 C 250 178, 270 150, 300 148",
-  read: "M 500 128 C 540 128, 555 110, 580 110",
-  search: "M 400 180 C 400 250, 500 330, 580 340",
-  cdc: "M 490 400 C 700 400, 900 340, 900 270 L 900 250",
-  writeback: "M 580 230 L 230 230 L 230 430 L 280 430",
-  directPhone: "M 120 112 C 120 280, 160 400, 280 420",
-  directAgent: "M 214 190 C 160 280, 180 460, 280 470",
-  migratedWrite: "M 204 424 L 280 450",
-  exportFile: "M 360 370 L 310 342",
-  ftpHop: "M 400 310 L 430 310",
-  legacyHop: "M 560 310 L 590 310",
-  sqlHop: "M 590 300 C 420 280, 280 270, 234 300",
-  dataApiHop: "M 700 278 C 560 200, 480 150, 430 160",
+  phoneRead: "M 216 54 L 360 60",
+  agentRead: "M 216 142 L 360 90",
+  read: "M 570 72 L 590 90",
+  search: "M 465 124 L 590 270",
+  cdc: "M 1020 470 L 1020 300 L 820 283",
+  writeback: "M 590 120 L 560 120 L 560 460 L 700 460",
+  directPhone: "M 116 90 L 116 400 L 700 450",
+  directAgent: "M 216 178 L 250 400 L 700 480",
+  migratedWrite: "M 216 326 L 700 500",
+  exportFile: "M 780 400 L 106 430",
+  ftpHop: "M 196 462 L 212 462",
+  legacyHop: "M 368 462 L 384 462",
+  sqlHop: "M 384 430 L 131 274",
+  dataApiHop: "M 524 422 L 465 124",
 };
 
 function svg(name, attrs = {}) {
@@ -34,7 +35,7 @@ function label(text, x, y, className) {
 
 function buildSvg() {
   const root = svg("svg", {
-    viewBox: "0 0 1040 540",
+    viewBox: `0 0 ${VIEWBOX.w} ${VIEWBOX.h}`,
     role: "img",
     "aria-label": "Live architecture of the operational data layer",
   });
@@ -64,24 +65,24 @@ function buildSvg() {
     root.append(group);
   }
 
-  root.append(box("phone", 24, 28, 190, 84, "MyTelco", "Self-care app"));
-  root.append(box("agent", 24, 148, 190, 84, "Call centre", "Same Customer 360"));
-  root.append(box("api", 300, 78, 200, 112, "ODL service", "Reads and the outbox"));
+  root.append(box("phone", NODES.phone.x, NODES.phone.y, NODES.phone.w, NODES.phone.h, NODES.phone.title, NODES.phone.sub));
+  root.append(box("agent", NODES.agent.x, NODES.agent.y, NODES.agent.w, NODES.agent.h, NODES.agent.title, NODES.agent.sub));
+  root.append(box("api", NODES.api.x, NODES.api.y, NODES.api.w, NODES.api.h, NODES.api.title, NODES.api.sub));
   root.append(cluster());
-  root.append(box("mongot", 580, 300, 210, 86, "mongot", "lucene.thai"));
-  root.append(box("oracle", 280, 370, 270, 130, "Oracle CustomerProfileDB", "System of record"));
-  root.append(box("migrated", 24, 390, 176, 72, "Migrated app", "JDBC, unchanged"));
-  root.append(box("sql", 24, 248, 210, 72, "SQL Interface", "Enterprise Advanced · read-only"));
-  root.append(box("batch", 250, 278, 150, 64, "Batch export", "Oracle job"));
-  root.append(box("ftp", 430, 278, 130, 64, "FTP", "Nightly file"));
-  root.append(box("legacy", 590, 272, 250, 76, "10–20 legacy apps", "Billing report and the rest"));
-  root.append(label("", 214, 58, "arch-edge-label phone-label"));
-  root.append(label("", 214, 198, "arch-edge-label agent-label"));
-  root.append(label("CDC", 760, 388, "arch-edge-label cdc-label"));
-  root.append(label("Outbox", 250, 218, "arch-edge-label write-label"));
-  root.append(label("", 620, 292, "arch-edge-label election-label"));
-  root.append(label("", 300, 512, "arch-edge-label lost-label"));
-  root.append(label("", 126, 250, "arch-edge-label direct-label"));
+  root.append(box("mongot", NODES.mongot.x, NODES.mongot.y, NODES.mongot.w, NODES.mongot.h, NODES.mongot.title, NODES.mongot.sub));
+  root.append(box("oracle", NODES.oracle.x, NODES.oracle.y, NODES.oracle.w, NODES.oracle.h, NODES.oracle.title, NODES.oracle.sub));
+  root.append(box("migrated", NODES.migrated.x, NODES.migrated.y, NODES.migrated.w, NODES.migrated.h, NODES.migrated.title, NODES.migrated.sub));
+  root.append(box("sql", NODES.sql.x, NODES.sql.y, NODES.sql.w, NODES.sql.h, NODES.sql.title, NODES.sql.sub));
+  root.append(box("batch", NODES.batch.x, NODES.batch.y, NODES.batch.w, NODES.batch.h, NODES.batch.title, NODES.batch.sub));
+  root.append(box("ftp", NODES.ftp.x, NODES.ftp.y, NODES.ftp.w, NODES.ftp.h, NODES.ftp.title, NODES.ftp.sub));
+  root.append(box("legacy", NODES.legacy.x, NODES.legacy.y, NODES.legacy.w, NODES.legacy.h, NODES.legacy.title, NODES.legacy.sub));
+  root.append(label("", LABELS.phone.x, LABELS.phone.y, "arch-edge-label phone-label"));
+  root.append(label("", LABELS.agent.x, LABELS.agent.y, "arch-edge-label agent-label"));
+  root.append(label("CDC", LABELS.cdc.x, LABELS.cdc.y, "arch-edge-label cdc-label"));
+  root.append(label("Outbox", LABELS.write.x, LABELS.write.y, "arch-edge-label write-label"));
+  root.append(label("", LABELS.election.x, LABELS.election.y, "arch-edge-label election-label"));
+  root.append(label("", LABELS.lost.x, LABELS.lost.y, "arch-edge-label lost-label"));
+  root.append(label("", LABELS.direct.x, LABELS.direct.y, "arch-edge-label direct-label"));
   return root;
 }
 
@@ -97,8 +98,9 @@ function box(id, x, y, w, h, title, sub) {
 }
 
 function cluster() {
-  const group = svg("g", { id: "node-mongo", class: "arch-node cluster", transform: "translate(580 20)" });
-  group.append(svg("rect", { width: "436", height: "250", rx: "14" }));
+  const node = NODES.mongo;
+  const group = svg("g", { id: "node-mongo", class: "arch-node cluster", transform: `translate(${node.x} ${node.y})` });
+  group.append(svg("rect", { width: String(node.w), height: String(node.h), rx: "14" }));
   group.append(label("MongoDB replica set", 16, 28, "arch-title"));
   const members = svg("g", { id: "arch-members" });
   group.append(members);
@@ -154,24 +156,22 @@ function cdcLabel(cdc) {
 }
 
 function memberPill(member) {
-  const slot = { mongo1: [16, 52], mongo2: [226, 52], mongo3: [16, 140], mongo4: [226, 140] }[member.id];
+  const slot = MEMBER_SLOTS[member.id];
   if (!slot) return null;
   const group = svg("g", {
     class: `member${member.primary ? " primary" : ""}${member.health === 0 ? " down" : ""}`,
-    transform: `translate(${slot[0]} ${slot[1]})`,
+    transform: `translate(${slot.x} ${slot.y})`,
   });
-  group.append(svg("rect", { width: "190", height: "72", rx: "10" }));
+  group.append(svg("rect", { width: String(slot.w), height: String(slot.h), rx: "10" }));
   if (member.readOnly) {
-    group.append(label(`${member.id} · Read-only`, 12, 22, "arch-title compact"));
-    group.append(label("no vote", 12, 42, "arch-sub"));
-    const detail = member.reads ? `${member.reads} reads` : memberLabel(member.state);
-    group.append(label(detail, 12, 60, "arch-extra"));
+    group.append(label(member.id, 12, 22, "arch-title"));
+    group.append(label("read-only, no vote", 12, 42, "arch-sub"));
   } else {
-    group.append(label(member.id, 12, 24, "arch-title"));
+    group.append(label(member.id, 12, 22, "arch-title"));
     const state = member.primary ? "Primary" : memberLabel(member.state);
-    group.append(label(state, 12, 44, "arch-sub"));
+    group.append(label(state, 12, 42, "arch-sub"));
     const reads = member.reads ? `${member.reads} reads` : "";
-    group.append(label(reads, 12, 62, "arch-extra"));
+    group.append(label(reads, 12, 56, "arch-extra"));
   }
   return group;
 }
