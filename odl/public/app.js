@@ -648,7 +648,7 @@ document.querySelectorAll("[data-layout]").forEach((button) => {
   });
 });
 
-const agent = { accountId: "CA00000020", signature: "" };
+const agent = { accountId: "CA00000020", signature: "", collapsed: false };
 
 function renderAgent(payload) {
   const care = payload.care || {};
@@ -702,30 +702,89 @@ async function refreshAgent() {
   }
 }
 
+function chooseAgent(person, { collapse = true } = {}) {
+  agent.accountId = person.accountId;
+  agent.signature = "";
+  agent.collapsed = collapse;
+  for (const button of $("agent-results").querySelectorAll("[role='option']")) {
+    const on = button.dataset.id === person.accountId;
+    button.setAttribute("aria-current", on ? "true" : "false");
+    button.setAttribute("aria-selected", on ? "true" : "false");
+  }
+  $("agent-results").classList.toggle("is-collapsed", Boolean(agent.collapsed));
+  const expand = $("agent-expand");
+  if (expand) expand.hidden = !agent.collapsed;
+  refreshAgent();
+}
+
+function renderAgentResults(customers) {
+  const node = $("agent-results");
+  node.replaceChildren();
+  node.setAttribute("role", "listbox");
+  node.setAttribute("aria-label", "Search results");
+  const people = customers || [];
+  people.forEach((person, index) => {
+    const button = el("button");
+    button.type = "button";
+    button.setAttribute("role", "option");
+    button.dataset.id = person.accountId;
+    button.dataset.index = String(index);
+    const selected = person.accountId === agent.accountId;
+    button.setAttribute("aria-current", selected ? "true" : "false");
+    button.setAttribute("aria-selected", selected ? "true" : "false");
+    button.append(el("strong", person.name || person.accountId));
+    button.append(el("small", person.accountNo || ""));
+    button.addEventListener("click", () => chooseAgent(person));
+    node.append(button);
+  });
+  const expand = el("button", people.length ? `Show all ${people.length} matches` : "");
+  expand.type = "button";
+  expand.id = "agent-expand";
+  expand.hidden = !agent.collapsed || people.length < 2;
+  expand.addEventListener("click", () => {
+    agent.collapsed = false;
+    node.classList.remove("is-collapsed");
+    expand.hidden = true;
+    node.querySelector("[role='option']")?.focus();
+  });
+  node.append(expand);
+  node.classList.toggle("is-collapsed", Boolean(agent.collapsed) && people.some((person) => person.accountId === agent.accountId));
+}
+
 async function agentSearch(query) {
   const result = await getJson(`/api/agent/search?q=${encodeURIComponent(query)}`);
   $("agent-source").textContent = result.source === "search"
     ? "MongoDB Search · lucene.thai"
     : result.source;
-  const node = $("agent-results");
-  node.replaceChildren(...(result.customers || []).map((person) => {
-    const button = el("button");
-    button.type = "button";
-    if (person.accountId === agent.accountId) button.setAttribute("aria-current", "true");
-    button.append(el("strong", person.name || person.accountId));
-    button.append(el("small", person.accountNo || ""));
-    button.addEventListener("click", () => {
-      agent.accountId = person.accountId;
-      agent.signature = "";
-      refreshAgent();
-    });
-    return button;
-  }));
+  agent.collapsed = false;
+  renderAgentResults(result.customers || []);
+}
+
+function moveAgentResult(step) {
+  const buttons = [...$("agent-results").querySelectorAll("[role='option']")].filter((button) => button.offsetParent);
+  if (!buttons.length) return;
+  const current = buttons.indexOf(document.activeElement);
+  const next = current === -1 ? (step > 0 ? 0 : buttons.length - 1) : Math.min(buttons.length - 1, Math.max(0, current + step));
+  buttons[next].focus();
 }
 
 $("agent-form").addEventListener("submit", (event) => {
   event.preventDefault();
   agentSearch($("agent-search").value.trim());
+});
+$("agent-search").addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowDown") return;
+  event.preventDefault();
+  moveAgentResult(1);
+});
+$("agent-results").addEventListener("keydown", (event) => {
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    moveAgentResult(1);
+  } else if (event.key === "ArrowUp") {
+    event.preventDefault();
+    moveAgentResult(-1);
+  }
 });
 
 setInterval(refreshAgent, 1000);
