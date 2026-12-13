@@ -270,6 +270,57 @@ export function selfCareView(doc, { outboxByOrder = new Map(), now = new Date() 
   };
 }
 
+function field(row, name) {
+  if (!row) return undefined;
+  return row[name] ?? row[name.toLowerCase()];
+}
+
+// The legacy 8-join, grouped into the Customer 360 shape the phone already renders.
+// Used when the presenter is on Phase 1 and the read really is Oracle.
+export function legacyCustomer(rows) {
+  const usable = (rows || []).filter((row) => row && !row.error && field(row, "CA_ID"));
+  const first = usable[0];
+  if (!first) return null;
+  const billing = new Map();
+  for (const row of usable) {
+    const billingId = field(row, "BA_ID");
+    if (!billing.has(billingId)) {
+      billing.set(billingId, {
+        rowId: billingId,
+        accountNo: field(row, "BA_NUM"),
+        billingProfile: {
+          billCycle: field(row, "BILL_CYCLE"),
+          paymentMethod: field(row, "PAYMENT_METHOD"),
+        },
+        serviceAccounts: new Map(),
+      });
+    }
+    const services = billing.get(billingId).serviceAccounts;
+    const serviceId = field(row, "SA_ID");
+    if (!services.has(serviceId)) {
+      services.set(serviceId, { rowId: serviceId, accountNo: field(row, "SA_NUM"), assets: [] });
+    }
+    services.get(serviceId).assets.push({
+      rowId: field(row, "ASSET_ID"),
+      msisdn: field(row, "MSISDN"),
+      status: field(row, "ASSET_STATUS"),
+      productName: field(row, "PRODUCT_NAME"),
+    });
+  }
+  return {
+    accountId: field(first, "CA_ID"),
+    accountNo: field(first, "CA_NUM"),
+    name: field(first, "CA_NAME"),
+    nationalId: field(first, "NATIONAL_ID"),
+    billingAccounts: [...billing.values()].map((account) => ({
+      rowId: account.rowId,
+      accountNo: account.accountNo,
+      billingProfile: account.billingProfile,
+      serviceAccounts: [...account.serviceAccounts.values()],
+    })),
+  };
+}
+
 export function promoOffer() {
   const item = catalogItem("promo-night");
   return {

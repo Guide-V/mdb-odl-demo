@@ -105,3 +105,56 @@ export function buildArchitecture({
     },
   };
 }
+
+export const PHASE_CAPTIONS = {
+  live: "Live. This laptop is running phase 3: channels read and write MongoDB, and the outbox keeps Oracle current.",
+  1: "Phase 1, lift and shift. JDBC only, one data-access layer the app owns. The risk is that every channel still waits on Oracle.",
+  2: "Phase 2, read-only ODL. CDC feeds MongoDB. New channels read it. No code change to the migrated app.",
+  3: "Phase 3, Y-loading. Channels also write to MongoDB. The outbox keeps Oracle, the system of record, in sync.",
+};
+
+export function normalizePhase(phase) {
+  const key = String(phase || "live");
+  return key === "1" || key === "2" || key === "3" || key === "live" ? key : "live";
+}
+
+// Hides the boxes and arrows that do not exist in that phase.
+// Live numbers stay on the payload; the picture only shows the ones this phase owns.
+export function applyPhase(view, phase = "live") {
+  const key = normalizePhase(phase);
+  const topology = key === "live" ? "3" : key;
+  const visible = {
+    phone: true,
+    agent: true,
+    oracle: true,
+    api: topology !== "1",
+    mongo: topology !== "1",
+    mongot: topology !== "1",
+    migrated: topology === "2",
+    direct: topology === "1",
+    phoneRead: topology !== "1",
+    agentRead: topology !== "1",
+    read: topology !== "1",
+    search: topology !== "1",
+    cdc: topology !== "1",
+    writeback: topology === "3",
+    migratedWrite: topology === "2",
+  };
+  const phone = view.edges?.phoneRead || { flowing: false, count: 0, ms: null };
+  const agent = view.edges?.agentRead || { flowing: false, count: 0 };
+  return {
+    ...view,
+    phase: key,
+    topology,
+    caption: PHASE_CAPTIONS[key],
+    visible,
+    edges: {
+      ...view.edges,
+      direct: {
+        flowing: topology === "1" && (phone.flowing || agent.flowing),
+        ms: topology === "1" ? phone.ms : null,
+        count: topology === "1" ? (phone.count || 0) + (agent.count || 0) : 0,
+      },
+    },
+  };
+}

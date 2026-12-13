@@ -19,10 +19,10 @@ import {
 import { ODL_DB, RAW_DB } from "./tables.js";
 import { nameSearchPipeline, withPersonaFirst } from "./search.js";
 import { ensureCatalog } from "./catalog.js";
-import { PERSONA_ID, promoOffer, selfCareView } from "./care.js";
+import { PERSONA_ID, legacyCustomer, promoOffer, selfCareView } from "./care.js";
 import { catalogSearchPipeline } from "./care.js";
 import { composePurchase } from "./purchase.js";
-import { buildArchitecture } from "./architecture.js";
+import { applyPhase, buildArchitecture, normalizePhase } from "./architecture.js";
 
 const uri = process.env.MONGODB_URI
   || "mongodb://admin:admin@127.0.0.1:27017/?directConnection=true&authSource=admin";
@@ -95,6 +95,19 @@ async function careFor(accountId) {
   if (!doc) return null;
   const care = selfCareView(doc, { outboxByOrder: await orderStatusMap(accountId) });
   return { source: "customer360", ms: Date.now() - started, care };
+}
+
+async function oracleCare(accountId) {
+  const started = Date.now();
+  const rows = await legacyRows(accountId);
+  const doc = legacyCustomer(rows);
+  if (!doc) return null;
+  return { source: "oracle", via: "jdbc", ms: Date.now() - started, care: selfCareView(doc) };
+}
+
+async function careForPhase(accountId) {
+  if (demoPhase === "1") return oracleCare(accountId);
+  return careFor(accountId);
 }
 
 async function nextAccountSeq(session) {
@@ -186,6 +199,19 @@ async function createPurchase(body) {
 }
 
 async function claimPromo(accountId) {
+  if (demoPhase === "1") {
+    const care = await oracleCare(accountId);
+    if (!care) throw new RequestError(404, "EX5007", "Customer was not found");
+    return {
+      source: "oracle",
+      via: "jdbc",
+      granted: true,
+      accountId: care.care.accountId,
+      name: care.care.name,
+      offer: promoOffer(),
+      ms: care.ms,
+    };
+  }
   const started = Date.now();
   const doc = await customer360.findOne(
     { _id: accountId },
@@ -446,6 +472,7 @@ await counters.updateOne(
 );
 
 const activity = { phone: [], agent: [], search: [], phoneMs: null, phoneMsAt: null };
+let demoPhase = "live";
 let lastMembers = [];
 
 function noteActivity(kind, ms) {
@@ -491,7 +518,7 @@ async function loadSnapshot() {
   }
 }
 
-async function architectureSnapshot() {
+async function architectureSnapshot(phase = demoPhase) {
   const drill = await drills.statusView();
   const [members, load, projector] = await Promise.all([
     replicaMembers(drill.mongo),
@@ -499,7 +526,7 @@ async function architectureSnapshot() {
     odl.collection("projector_state").findOne({ _id: "main" }, { projection: { updatedAt: 1 } }).catch(() => null),
   ]);
   const cdcAt = projector?.updatedAt ? new Date(projector.updatedAt).getTime() : null;
-  return buildArchitecture({
+  return applyPhase(buildArchitecture({
     now: Date.now(),
     members,
     drill,
@@ -507,7 +534,7 @@ async function architectureSnapshot() {
     load,
     activity,
     cdcAt,
-  });
+  }), phase);
 }
 
 const drills = createDrills({
@@ -571,7 +598,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/app/home") {
       const id = url.searchParams.get("id") || PERSONA_ID;
-      const home = await careFor(id);
+      const home = await careForPhase(id);
       if (!home) {
         send(res, 404, { message: "Customer was not found" });
         return;
@@ -587,7 +614,13 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/architecture") {
-      send(res, 200, await architectureSnapshot());
+      send(res, 200, await architectureSnapshot(url.searchParams.get("phase") || demoPhase));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/architecture/phase") {
+      const body = await readJson(req);
+      demoPhase = normalizePhase(body.phase);
+      send(res, 200, await architectureSnapshot(demoPhase));
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/app/catalog") {
@@ -629,7 +662,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/agent/customer") {
       const id = url.searchParams.get("id") || PERSONA_ID;
-      const home = await careFor(id);
+      const home = await careForPhase(id);
       if (!home) {
         send(res, 404, { message: "Customer was not found" });
         return;

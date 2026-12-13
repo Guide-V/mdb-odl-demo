@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildArchitecture, memberId, recentCount } from "../src/architecture.js";
+import { applyPhase, buildArchitecture, memberId, recentCount } from "../src/architecture.js";
 
 const now = 1_000_000;
 
@@ -123,6 +123,44 @@ test("a fourth member appears with its state and its share of reads", () => {
   assert.equal(fourth.reads, 12);
   assert.equal(view.members.length, 4);
   assert.equal(view.load.spread, true);
+});
+
+test("phase 1 is Oracle only, phase 2 adds CDC reads, phase 3 adds the outbox", () => {
+  const live = base({
+    activity: { phone: [now - 100], phoneMs: 80, phoneMsAt: now - 100 },
+    load: { enabled: true, running: true, target: "oracle", latest: { oracleCpu: 90 } },
+  });
+  const first = applyPhase(live, "1");
+  assert.equal(first.topology, "1");
+  assert.equal(first.visible.oracle, true);
+  assert.equal(first.visible.direct, true);
+  assert.equal(first.visible.mongo, false);
+  assert.equal(first.visible.api, false);
+  assert.equal(first.visible.mongot, false);
+  assert.equal(first.visible.cdc, false);
+  assert.equal(first.visible.writeback, false);
+  assert.equal(first.edges.direct.ms, 80);
+  assert.equal(first.oracle.hot, true);
+  assert.match(first.caption, /lift and shift/);
+  assert.match(first.caption, /No code change|data-access layer/);
+
+  const second = applyPhase(live, "2");
+  assert.equal(second.visible.mongo, true);
+  assert.equal(second.visible.cdc, true);
+  assert.equal(second.visible.mongot, true);
+  assert.equal(second.visible.writeback, false);
+  assert.equal(second.visible.migrated, true);
+  assert.match(second.caption, /No code change to the migrated app/);
+
+  const third = applyPhase(live, "3");
+  assert.equal(third.visible.writeback, true);
+  assert.equal(third.visible.cdc, true);
+  assert.equal(third.visible.direct, false);
+  const asLive = applyPhase(live, "live");
+  assert.equal(asLive.phase, "live");
+  assert.equal(asLive.topology, "3");
+  assert.equal(asLive.visible.writeback, true);
+  assert.equal(applyPhase(live, "nope").phase, "live");
 });
 
 test("search lights mongot and CDC flows only after a real projector batch", () => {
