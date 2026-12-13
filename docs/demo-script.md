@@ -28,7 +28,7 @@ Press **1** before you say anything about the picture.
 
 **Tap, on the phone.** Home, then **กดรับโปร**.
 
-**Say, pointing at her milliseconds, then at the Oracle box.** "That number is the join. The box is hot because the spike is the same database. RAC would absorb this. It would not be ready by Friday, and every new channel would still be waiting on it."
+**Say, pointing at her milliseconds, then at the Oracle box.** "That number is the join. On the measured run it was 132 ms while Oracle was at 96.5 percent CPU. The box is hot because the spike is the same database. RAC would absorb this. It would not be ready by Friday, and every new channel would still be waiting on it. The billing report is still last night's file."
 
 **Takeaway.** Lift and shift is a real project. It does not give the new channel its own read path.
 
@@ -38,7 +38,15 @@ Press **1** before you say anything about the picture.
 
 **Press 2.**
 
-**Say.** "Phase 2 does not touch the migrated app. Log-based CDC streams Oracle into a MongoDB replica set. MyTelco, the call centre, and Thai search read the ODL. The billing report stops waiting for the file. It runs a read-only SQL query through the MongoDB SQL Interface, which is Enterprise Advanced, over JDBC. The data age drops from last night to seconds. The other legacy apps stay on FTP. The caption is the promise: no code change to the app you just moved."
+**Say.** "Phase 2 does not touch the migrated app. Log-based CDC streams Oracle into a MongoDB replica set. MyTelco, the call centre, and Thai search read the ODL. The billing report stops waiting for the file. It runs one read-only SQL query through the MongoDB SQL Interface, Enterprise Advanced, over JDBC:"
+
+```sql
+SELECT name, accountId, accountNo, status
+FROM customer360
+WHERE accountId = 'CA00000020'
+```
+
+**Say.** "That finds อัง นาคินทร์. The age on the card is the last CDC batch, not the click. On the measured run the query took 328 ms, most of that starting a JVM, and the batch was about 5 minutes old. The file is still last night. The other legacy apps stay on it. MongoDB supports this interface for Tableau and Power BI. Use it for a reporting-style app when that app is ready. The old BI Connector reached end of life in September 2026. We do not use it. The caption is the promise: no code change to the app you just moved."
 
 **Tap.** Claim promo again. Point at the new, smaller number, then at Oracle, which is still hot if the spike is still on the 8-join.
 
@@ -64,7 +72,14 @@ Press **1** before you say anything about the picture.
 
 **Press 3.** The outbox line draws in. Live is the same picture: it is what this laptop is running.
 
-**Say.** "Now the channels write to MongoDB as well. The outbox syncs those writes back. Oracle stays the system of record. That is Y-loading, not a cut-over. The legacy case tool calls a versioned Customer 360 API, with its own key. It does not open a database account."
+**Say.** "Now the channels write to MongoDB as well. The outbox syncs those writes back. Oracle stays the system of record. That is Y-loading, not a cut-over. The legacy case tool calls the versioned API:"
+
+```bash
+curl -s -H "x-api-key: odl-demo" \
+  http://localhost:3000/api/v1/customers/CA00000020
+```
+
+**Say.** "The same call with no key returns 401. The case tool does not open a database account. The billing report can stay on the SQL Interface. Apps that have not moved stay on the FTP file."
 
 **Click.** **Kill Oracle**.
 
@@ -97,6 +112,19 @@ Press **1** before you say anything about the picture.
 **Say.** "This laptop is one region. A second region is Data Guard or GoldenGate on the Oracle side, and another replica set on this side. The ODL does not skip that decision. It means you do not have to start there."
 
 The written three steps are still on *The path from here* if someone wants them as a slide. The picture they should remember is the one on Architecture.
+
+---
+
+## Commands behind the beats
+
+`make up-local` starts the stack and waits until the demo can begin. The first run downloads the JDBC driver and the SQL Schema Builder. `./scripts/demo.sh sql` is Oracle SQL*Plus. The MongoDB SQL read and the Customer 360 API are the HTTP calls above. There is no `demo.sh` subcommand for them.
+
+```bash
+curl -s "http://localhost:3000/api/legacy/billing?phase=1"
+curl -s "http://localhost:3000/api/legacy/billing?phase=2"
+```
+
+Phase 1 of that pair is the nightly file. Phase 2 is the SQL query. The query string on the screen is the `SELECT` above.
 
 ---
 

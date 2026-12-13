@@ -4,12 +4,13 @@ A laptop demo of how MongoDB runs **alongside** a telco's legacy Oracle CRM esta
 
 The app is **MyTelco**, an invented brand. It is Thai by default, with an English toggle. Home, bill, add-ons, top-up, and plan search all read her Customer 360 document (plan search uses a small catalog collection and `lucene.thai`). A purchase commits to that document and the outbox together, then sync-back merges it into CustomerProfileDB. The call-centre tab looks her up with the same Thai search and shows the same document, live.
 
-Two stages sit behind that screen:
+The Architecture tab tells the same story in three phases. Keys **1**, **2**, **3**, and **0** switch the picture. **0** is Live, which is this laptop running phase 3.
 
-| Stage | What the customer sees | Oracle's role |
+| Phase | What moves | What stays |
 |---|---|---|
-| **1 · Read-only ODL** | Every change in the legacy CustomerProfileDB tables streams through Debezium → Kafka → MongoDB and becomes one Customer 360 document. Call-centre lookups by mobile, national ID or account number are a single indexed read, side by side with the legacy 8-join Oracle query. | System of record, unchanged |
-| **2 · Read-write ODL** | The modernised **Create Customer Account v3** endpoint (legacy route and error contract, as converted by AMP) commits to MongoDB first. A transactional outbox writes the same rows back into Oracle CPDB. Debezium then captures them, which closes the loop. Writes keep working while Oracle is down. | Still updated, asynchronously |
+| **1 · Lift and shift** | The critical app moves to Oracle 26ai on its normal Oracle/JDBC driver. No code changes. The only ask is that data access sits behind one layer the app owns. | Oracle is the only database. The 10–20 legacy apps still read the nightly batch file over FTP. |
+| **2 · Read-only ODL** | Log-based CDC (Debezium, Kafka, MongoDB) feeds a read-only Operational Data Layer. The migrated app does not change. Reporting-style legacy apps, such as the billing report, move from the FTP file to a live read-only SQL query through the MongoDB SQL Interface (Enterprise Advanced, JDBC, MongoSQL SQL-92, schema from the SQL Schema Builder), when that app is ready. | The other legacy apps stay on the nightly file. Oracle stays the system of record. |
+| **3 · Y-loading** | Channels write to MongoDB first. An outbox syncs those writes back to Oracle. The remaining legacy apps call the versioned Customer 360 API, `GET /api/v1/customers/{id}`, with the key `odl-demo`. A call with no key gets 401. | Oracle stays the system of record. RAC and Data Guard still exist. The pain is cost, complexity, and time to scale. |
 
 Everything runs in Docker Compose: Oracle AI Database 26ai Free (`container-registry.oracle.com/database/free:latest`, Release 23.26.4.0.0), Kafka (KRaft), Kafka Connect (Debezium + MongoDB connector), a 3-node MongoDB 8.3 Enterprise replica set (a fourth, read-only, non-voting node is added live) with community `mongot` for Search, and a small Node.js ODL service with a web UI. The SQL Interface billing read needs that Enterprise server, the SQL Schema Builder, and the MongoDB JDBC driver.
 
@@ -21,8 +22,30 @@ Name search is MongoDB Search on that `mongot`, with the `lucene.thai` analyzer.
 
 ## Architecture
 
+The replica set has three voting members, mongo1, mongo2, and mongo3. mongo4, when the presenter adds it, is **read-only, no vote** (`votes: 0`, `priority: 0`). It adds read capacity and cannot be elected.
+
 ```
- Stage 1 – read path (CDC)
+Phase 1  lift and shift. Oracle is the only database.
+  MyTelco and the call centre  --Oracle/JDBC-->  Oracle 26ai
+  Oracle export --> FTP nightly file --> 10-20 legacy apps
+
+Phase 2  read-only ODL. The migrated app is unchanged.
+  Oracle --LogMiner--> Debezium --> Kafka --> telco_raw --> projector --> customer360
+  MyTelco, call centre, Thai search  -->  customer360
+  billing report  --SQL Interface (Enterprise Advanced, JDBC, read-only)-->  customer360
+  the other legacy apps stay on the FTP nightly file
+  mongo1 mongo2 mongo3 vote.  mongo4 is read-only, no vote.
+
+Phase 3  Y-loading. Oracle stays the system of record.
+  channels write customer360 + outbox in one transaction
+  outbox --> sync-back MERGE --> Oracle
+  legacy case tool  --GET /api/v1/customers/{id}  key odl-demo-->  ODL API :3000
+  the SQL Interface read and the FTP file remain for apps that have not moved
+```
+
+The machinery behind phases 2 and 3:
+
+```
  ┌────────────┐  LogMiner  ┌──────────┐  telco.CPDB.* ┌──────────────┐   1:1 rows   ┌────────────┐ change   ┌─────────────┐
  │ Oracle CPDB│──────────▶│ Debezium │──────────────▶│ Kafka        │────────────▶│ telco_raw  │────────▶│ projector   │
  │ (FREEPDB1) │           │ source   │               │ Mongo sink   │  (landing)  │ 6 colls    │ streams │ → customer360│
@@ -32,8 +55,9 @@ Name search is MongoDB Search on that `mongot`, with the `lucene.thai` analyzer.
  ┌─────┴──────┐  outbox change stream  ┌────────────────────────────┐   one MongoDB transaction   ┌──────────────────────────┐
  │ sync-back  │◀──────────────────────│ telco_odl.outbox           │◀────────────────────────────│ ODL API  :3000            │
  │ worker     │  retry + backoff       │ telco_odl.customer360      │                             │ GET  Customer 360 / search│
- └────────────┘                        └────────────────────────────┘                             │ POST /customer-account/v3 │
- Stage 2 – write path (MongoDB first)                                                             └──────────────────────────┘
+ └────────────┘                        └────────────────────────────┘                             │ GET  /api/v1/customers    │
+                                                                                                  │ POST /customer-account/v3 │
+                                                                                                  └──────────────────────────┘
 ```
 
 * **Landing zone (`telco_raw`)** – one collection per CustomerProfileDB table, kept 1:1 with Oracle by the MongoDB Kafka sink (`RdbmsHandler` applies Debezium inserts, updates and deletes).
@@ -49,13 +73,36 @@ The **same** `buildCustomer360()` builds documents for both paths, so a customer
 
 ## Quick start
 
-**Prerequisites:** Docker Desktop (or Docker Engine + Compose v2) on a **16 GB RAM** laptop. Give Docker about 10 GB. The compose file sets a memory limit on every container (Oracle 4 GB, each MongoDB node 768 MB, so one `mongosh` can run beside `mongod`). ~12 GB free disk. `curl` and `jq` for the smoke test. Works on Intel/AMD and Apple Silicon (the images are multi-arch).
+**Prerequisites:** Docker Desktop (or Docker Engine + Compose v2) on a **16 GB RAM** laptop. Give Docker about 10 GB. The compose file sets a memory limit on every container (Oracle 4 GB, each MongoDB node 768 MB, so one `mongosh` can run beside `mongod`). ~12 GB free disk. `curl` and `jq` for the smoke test. A JDK 17 or newer (`javac`) is needed the first time, to compile the SQL billing query. Works on Intel/AMD and Apple Silicon (the images are multi-arch). On Apple Silicon, `make up-local` pulls the native arm64 Oracle image.
+
+```bash
+make up-local                 # check the machine, start the stack, wait until a demo can begin
+LITE=1 make up-local          # same stack without the promo-night load generator
+make status
+make smoke
+make down                     # stop, keep the data
+make reset                    # stop and delete the data volumes
+```
+
+`make` is the short way. It calls `./scripts/demo.sh`. The first `up` downloads the MongoDB JDBC driver into `odl/sql/mongodb-jdbc-4.0.3-all.jar` and the SQL Schema Builder for this machine into `cache/sql/mongodb-schema-manager`, then generates the `customer360` SQL schema if it is missing. Later runs reuse those files.
+
+`./scripts/demo.sh sql` opens SQL*Plus as CPDB. That is Oracle. The MongoDB SQL read and the Customer 360 API are HTTP calls on port 3000. There is no `demo.sh` subcommand for them.
+
+```bash
+curl -s "http://localhost:3000/api/legacy/billing?phase=1"
+curl -s "http://localhost:3000/api/legacy/billing?phase=2"
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3000/api/v1/customers/CA00000020
+curl -s -H "x-api-key: odl-demo" http://localhost:3000/api/v1/customers/CA00000020
+./scripts/demo.sh sql "SELECT COUNT(*) FROM cp_account;"
+```
+
+The same start, written out:
 
 ```bash
 cp .env.example .env          # optional: change SEED_ACCOUNTS (default 20 000 customers ≈ 180k Oracle rows)
 ./scripts/demo.sh up          # build, start, wait for seed + CDC snapshot + projection
 ./scripts/demo.sh up --lite   # same stack without the promo-night load generator
-./scripts/smoke-test.sh       # both stages, both failure drills, a live fourth node, and an offline read
+./scripts/smoke-test.sh       # reads, purchases, both drills, the fourth node, and an offline read
 ```
 
 * Demo UI → http://localhost:3000 (อัง's phone on the left, the machinery on the right; **Her phone** or **Behind the phone** fills the screen)
@@ -65,7 +112,7 @@ cp .env.example .env          # optional: change SEED_ACCOUNTS (default 20 000 c
 
 **The first start takes about 10–15 minutes**: Oracle initialises, LogMiner is enabled, the seed runs, then Debezium takes its snapshot. **Run it the day before** and leave the volumes in place. Restarts after that take about 1 minute. `./scripts/demo.sh reset` wipes everything.
 
-**Offline at the customer site:** you only need internet for the first `up` (image pulls, npm and Maven jars in the Connect image build). After that the stack and the UI need no network (the UI has no CDN dependencies).
+**Offline at the customer site:** you only need internet for the first `up` (image pulls, the JDBC driver, the SQL Schema Builder, and npm and Maven jars in the Connect image build). After that the stack and the UI need no network (the UI has no CDN dependencies).
 
 ---
 
@@ -79,7 +126,13 @@ The click-by-click script is `docs/demo-script.md`. The room watches อัง's
 
 **2 · Call centre.** Search `อัง`. The card is the same document as the phone. A later purchase shows up on both without a reload.
 
-**3 · The three phases.** Open **Architecture**. Phase 1 is the lift and shift: her tap is the Oracle join, and the spike heats that same database. Phase 2 is the read-only ODL: CDC feeds MongoDB, the new channels read it, and the migrated app is unchanged. Phase 3 is Y-loading: the outbox, the election among the three voters, and a fourth read-only member with no vote. Live is this laptop running phase 3. Keys 1, 2, 3, and 0. RAC could absorb the spike too. It would not be ready by Friday.
+**3 · The three phases.** Open **Architecture**. Keys 1, 2, 3, and 0 (Live).
+
+Phase 1: her tap is the Oracle join, and the spike heats that same database. The legacy billing report reads last night's file from FTP. On the measured run that join was **132 ms** while Oracle was at **96.5% CPU**.
+
+Phase 2: CDC feeds MongoDB. The new channels read it. The migrated app is unchanged. The billing report runs `SELECT name, accountId, accountNo, status FROM customer360 WHERE accountId = 'CA00000020'` through the MongoDB SQL Interface and finds **อัง นาคินทร์**. On that run the query took **328 ms**, most of it starting a JVM, and the data age was about **5 minutes**, which is the last CDC batch. The other legacy apps stay on the file. Her phone read on the ODL was **10 ms**. MongoDB supports this SQL Interface for Tableau and Power BI. Treat it as the path for reporting-style legacy apps, when that app is ready. The old BI Connector reached end of life in September 2026. This demo does not use it.
+
+Phase 3: Y-loading. The outbox syncs writes back to Oracle. The legacy case tool calls `GET /api/v1/customers/CA00000020` with the key `odl-demo`. A call with no key gets 401. The election among the three voters took **4.1 s**. Lost stayed **0**. The fourth member is read-only, with no vote. RAC could absorb the spike too. It would not be ready by Friday.
 
 **4 · Kill primary.** The election timer is on the right. Her phone keeps the last screen, with at most a brief retry, and no error page. Restore the node when the room has seen the new primary.
 
@@ -122,6 +175,7 @@ Benchmark numbers from this laptop stack **are not** a performance claim.
 ## Repository layout
 
 ```
+Makefile                    make up-local, down, reset, status, smoke
 docker-compose.yml          whole stack
 .env.example                passwords, seed size, image tags
 oracle/init/                LogMiner + c##dbzuser, CustomerProfileDB (CPDB) schema + synthetic seed (runs on first start)
@@ -138,7 +192,7 @@ odl/src/care.js            self-care view of one Customer 360 document, plus the
 odl/src/purchase.js         add-on and top-up orders committed with the outbox
 odl/public/                 presenter UI: MyTelco on the left, machinery on the right
 odl/test/                   unit tests (node --test)
-scripts/demo.sh             up [--lite] | status | oracle-down | oracle-up | sql | mongo | logs | reset
+scripts/demo.sh             up [--lite] | check | pull-oracle | ready | demo-clean | down | status | oracle-down | oracle-up | sql | mongo | logs | reset
 scripts/smoke-test.sh       both stages, the app's reads and purchases, both drills, the fourth node, and an offline read
 docs/demo-script.md         presenter script for the split screen, told through อัง
 docs/closing-outline.md     slide outline that matches the in-app closing screen

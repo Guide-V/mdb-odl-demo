@@ -54,6 +54,13 @@ Usage: ./scripts/demo.sh <command>
 
   up       Build and start the stack, then wait for the Oracle seed and the CDC snapshot
            ./scripts/demo.sh up --lite   skips the promo-night load generator
+  check    Docker is running, has about 10 GB, and the demo ports are free or already ours
+  pull-oracle
+           On Apple Silicon, pull the arm64 Oracle image. Elsewhere, pull the native image
+  ready    Wait until connectors, Customer 360, mongot search, the SQL schema, and the API are up
+  demo-clean
+           Three voting members, no mongo4, an empty outbox, Oracle up, Live phase
+  down     Stop the stack and keep the data volumes
   status   Containers, LogMiner, connector states, Oracle rows, and telco_raw counts
   sql      Open SQL*Plus as CPDB, or run one statement:
            ./scripts/demo.sh sql "SELECT COUNT(*) FROM cp_account;"
@@ -278,8 +285,21 @@ ensure_sql_tools() {
     curl -fL --retry 3 -o "${jar}" https://repo1.maven.org/maven2/org/mongodb/mongodb-jdbc/4.0.3/mongodb-jdbc-4.0.3-all.jar
   fi
   if [ ! -s "${schema}" ]; then
-    echo "Downloading the MongoDB SQL Schema Builder."
-    curl -fL --retry 3 -o "${schema}" https://downloads.mongodb.org/mongodb-schema-manager/x86_64/linux/openssl3/mongodb-schema-manager-v2.0.1
+    local os arch url
+    os="$(uname -s)"
+    arch="$(uname -m)"
+    case "${os}:${arch}" in
+      Darwin:arm64)
+        url="https://downloads.mongodb.org/mongodb-schema-manager/arm64/macos/mongodb-schema-manager-v2.0.1" ;;
+      Darwin:x86_64)
+        url="https://downloads.mongodb.org/mongodb-schema-manager/x86_64/macos/mongodb-schema-manager-v2.0.1" ;;
+      Linux:aarch64|Linux:arm64)
+        url="https://downloads.mongodb.org/mongodb-schema-manager/arm64/linux/openssl3/mongodb-schema-manager-v2.0.1" ;;
+      *)
+        url="https://downloads.mongodb.org/mongodb-schema-manager/x86_64/linux/openssl3/mongodb-schema-manager-v2.0.1" ;;
+    esac
+    echo "Downloading the MongoDB SQL Schema Builder for ${os} ${arch}."
+    curl -fL --retry 3 -o "${schema}" "${url}"
     chmod +x "${schema}"
   fi
   if [ ! -s "${dir}/LegacyQuery.class" ]; then
@@ -427,7 +447,190 @@ cmd_oracle_up() {
 
 cmd_reset() {
   echo "Stopping the stack and deleting Oracle, Kafka, and MongoDB volumes."
-  compose down -v --remove-orphans
+  compose --profile load down -v --remove-orphans
+  docker rm -f telco-odl-mongo4 >/dev/null 2>&1 || true
+}
+
+cmd_down() {
+  echo "Stopping the stack. Data volumes stay."
+  compose --profile load down --remove-orphans
+  docker rm -f telco-odl-mongo4 >/dev/null 2>&1 || true
+}
+
+port_belongs_to_demo() {
+  local port="$1"
+  docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | grep -E 'telco-odl' | grep -Eq ":${port}->"
+}
+
+port_listeners() {
+  local port="$1"
+  if command -v ss >/dev/null 2>&1; then
+    ss -H -ltn "sport = :${port}" 2>/dev/null || true
+    return 0
+  fi
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP:"${port}" -sTCP:LISTEN 2>/dev/null || true
+    return 0
+  fi
+  echo "neither ss nor lsof is available to check port ${port}" >&2
+  return 1
+}
+
+cmd_check() {
+  if ! docker info >/dev/null 2>&1; then
+    echo "Docker is not running. Start Docker Desktop, wait until it says it is running, then run make up-local again."
+    return 1
+  fi
+  if [ ! -s "${ROOT}/odl/sql/LegacyQuery.class" ] && ! command -v javac >/dev/null 2>&1; then
+    echo "The SQL billing query is compiled on the first start."
+    echo "Install a JDK 17 or newer so javac is on your PATH, then run make up-local again."
+    return 1
+  fi
+  local mem need gib
+  mem="$(docker info -f '{{.MemTotal}}' 2>/dev/null || echo 0)"
+  mem="${mem:-0}"
+  need=$((10 * 1024 * 1024 * 1024))
+  gib=$((mem / 1024 / 1024 / 1024))
+  if [ "${mem}" -lt "${need}" ]; then
+    echo "Docker has ${gib} GB of memory. This stack needs about 10 GB."
+    echo "On a 16 GB Mac, open Docker Desktop, then Settings, Resources, Memory, and set it to 10 GB or more."
+    echo "Apply and restart Docker, then run make up-local again."
+    return 1
+  fi
+  local port label
+  for port in \
+    "${ORACLE_PORT:-1521}" \
+    "${KAFKA_PORT:-9092}" \
+    "${CONNECT_PORT:-8083}" \
+    "${KAFKA_UI_PORT:-8080}" \
+    "${MONGO_PORT:-27017}" \
+    "${ODL_PORT:-3000}"
+  do
+    if [ -n "$(port_listeners "${port}")" ]; then
+      if port_belongs_to_demo "${port}"; then
+        continue
+      fi
+      echo "Port ${port} is already in use by another program."
+      port_listeners "${port}" || true
+      echo "Stop that program, or change the port in .env, then run make up-local again."
+      return 1
+    fi
+  done
+  echo "Prerequisites look fine. Docker has ${gib} GB."
+}
+
+cmd_pull_oracle() {
+  local image arch current
+  image="${ORACLE_IMAGE:-container-registry.oracle.com/database/free:latest}"
+  arch="$(uname -m)"
+  case "${arch}" in
+    arm64|aarch64)
+      current="$(docker image inspect -f '{{.Architecture}}' "${image}" 2>/dev/null || true)"
+      if [ "${current}" = "arm64" ]; then
+        echo "arm64 Oracle image is already local: ${image}"
+        return 0
+      fi
+      echo "Apple Silicon: pulling the native arm64 Oracle image (${image})."
+      docker pull --platform linux/arm64 "${image}"
+      ;;
+    *)
+      if docker image inspect "${image}" >/dev/null 2>&1; then
+        echo "Oracle image is already local: ${image}"
+        return 0
+      fi
+      echo "Pulling the native Oracle image (${image})."
+      docker pull "${image}"
+      ;;
+  esac
+}
+
+connectors_running() {
+  local names
+  names="$(curl -sf "${CONNECT_URL}/connectors" || true)"
+  [ -n "${names}" ] || return 1
+  python3 - "${CONNECT_URL}" "${names}" <<'PY'
+import json, sys, urllib.request
+base, raw = sys.argv[1], sys.argv[2]
+names = json.loads(raw)
+if not names:
+    sys.exit(1)
+for name in names:
+    with urllib.request.urlopen(base + "/connectors/" + name + "/status", timeout=5) as resp:
+        status = json.load(resp)
+    state = status.get("connector", {}).get("state")
+    tasks = status.get("tasks") or []
+    if state != "RUNNING" or not tasks or any(task.get("state") != "RUNNING" for task in tasks):
+        print("%s is %s" % (name, state))
+        sys.exit(1)
+print("connectors running: %d" % len(names))
+PY
+}
+
+cmd_ready() {
+  local deadline=$((SECONDS + 600))
+  local base="http://127.0.0.1:${ODL_PORT:-3000}"
+  echo "Waiting until Customer 360, search, the SQL schema, and the API are ready."
+  ensure_sql_tools
+  while [ "${SECONDS}" -lt "${deadline}" ]; do
+    local census=""
+    census="$(mongo_eval 'const db360 = db.getSiblingDB("telco_odl"); const n = db360.customer360.countDocuments(); const schemas = db360.getCollection("__sql_schemas").countDocuments({_id:"customer360"}); const persona = db360.customer360.findOne({_id:"CA00000020"}, {name:1}); print(n + "|" + schemas + "|" + ((persona && persona.name) || ""));' 2>/dev/null | tail -1 || true)"
+    local count schemas name
+    count="${census%%|*}"
+    local rest="${census#*|}"
+    schemas="${rest%%|*}"
+    name="${rest#*|}"
+    if [ "${schemas}" != "1" ]; then
+      ensure_sql_schema || true
+    fi
+    if [ "${count:-0}" -gt 0 ] 2>/dev/null \
+      && [ "${schemas}" = "1" ] \
+      && [ "${name}" = "อัง นาคินทร์" ] \
+      && connectors_running >/dev/null \
+      && curl -sf --get --max-time 10 "${base}/api/search" --data-urlencode "q=อัง" | grep -q "อัง" \
+      && curl -sf --max-time 20 -H "x-api-key: odl-demo" "${base}/api/v1/customers/CA00000020" | grep -q "อัง"
+    then
+      echo "Ready: customer360=${count}, search answers, SQL schema is present, API accepts odl-demo."
+      connectors_running || true
+      return 0
+    fi
+    echo "  still waiting (${SECONDS}s) customer360=${count:-0} schema=${schemas:-0}"
+    sleep 8
+  done
+  echo "Timed out waiting for a ready demo."
+  print_connectors || true
+  return 1
+}
+
+cmd_demo_clean() {
+  local state
+  state="$(oracle_state)"
+  if [ "${state}" != "running" ]; then
+    cmd_oracle_up
+  else
+    echo "Oracle is up."
+  fi
+  mongo_eval 'const cfg = rs.conf();
+const next = cfg.members.filter((member) => member.host !== "mongo4:27017");
+if (next.length === cfg.members.length) {
+  print("mongo4 absent");
+} else {
+  cfg.members = next;
+  cfg.version = cfg.version + 1;
+  rs.reconfig(cfg);
+  print("mongo4 removed");
+}'
+  docker rm -f telco-odl-mongo4 >/dev/null 2>&1 || true
+  local members
+  members="$(mongo_eval 'print(rs.status().members.map((member) => member.name + " " + member.stateStr).join(" | "))' | tail -1)"
+  echo "Replica set: ${members}"
+  case "${members}" in
+    *mongo4*) echo "mongo4 is still in the replica set." ; return 1 ;;
+  esac
+  mongo_eval 'const result = db.getSiblingDB("telco_odl").outbox.deleteMany({}); print("outbox deleted " + result.deletedCount);'
+  local base="http://127.0.0.1:${ODL_PORT:-3000}"
+  curl -sf -X POST -H "content-type: application/json" -d '{"running":false,"target":"odl"}' "${base}/api/load" >/dev/null || true
+  curl -sf -X POST -H "content-type: application/json" -d '{"phase":"live"}' "${base}/api/architecture/phase" >/dev/null || true
+  echo "Demo start: three voting members, no mongo4, outbox empty, Oracle up, Live."
 }
 
 main() {
@@ -439,6 +642,11 @@ main() {
   shift
   case "${cmd}" in
     up) cmd_up "$@" ;;
+    check) cmd_check "$@" ;;
+    pull-oracle) cmd_pull_oracle "$@" ;;
+    ready) cmd_ready "$@" ;;
+    demo-clean) cmd_demo_clean "$@" ;;
+    down) cmd_down "$@" ;;
     status) cmd_status "$@" ;;
     sql) cmd_sql "$@" ;;
     mongo) cmd_mongo "$@" ;;
