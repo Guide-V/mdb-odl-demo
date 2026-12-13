@@ -129,7 +129,19 @@ body.layout-ops .stage { grid-template-columns: 1fr; }
 .fresh-tile h3 { padding-right: 52px; }
 
 .arch-sheet { overflow: hidden; }
+.phase-switch { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; }
+.phase-switch button {
+  background: #efe8da;
+  color: #14211c;
+  border-radius: 999px;
+  padding: 6px 12px;
+}
+.phase-switch button[aria-pressed="true"] { background: #14211c; color: #f6f1e6; }
 #arch-svg { width: 100%; height: auto; display: block; background: #f6f1e6; border-radius: 12px; }
+.arch-node, .arch-edge, .arch-edge-label, [data-edge] {
+  transition: opacity 0.45s ease;
+}
+.is-off { opacity: 0; }
 .arch-node rect { fill: #fffdf8; stroke: #d9d0c0; stroke-width: 1.5; }
 .arch-node.cluster > rect { fill: #f3f7f4; }
 .arch-title { font-size: 15px; font-weight: 700; fill: #14211c; }

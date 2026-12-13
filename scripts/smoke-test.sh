@@ -90,6 +90,10 @@ restore() {
 }
 trap restore EXIT
 
+curl -sf -X POST -H "content-type: application/json" -d '{"phase":"live"}' "$BASE/api/architecture/phase" >/dev/null \
+  || fail "could not reset the architecture phase"
+echo "ok: architecture phase reset to live"
+
 echo "== stage 1: landing zone and Customer 360 =="
 
 states="$(curl -sf "$CONNECT/connectors?expand=status" | jq -r '.[] | "\(.status.name) \(.status.connector.state) \(.status.tasks[0].state // "none")"')"
@@ -143,6 +147,20 @@ curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
 [[ "$(jq -r '.edges.search.lit' "$WORK/arch.json")" == "true" ]] || fail "architecture did not light mongot after Thai search"
 [[ "$(jq -r '.oracle.role' "$WORK/arch.json")" == "system of record" ]] || fail "architecture oracle role"
 echo "ok: architecture lit mongot for แพ็กเกจ"
+for spec in \
+  '1|.topology == "1" and .visible.direct == true and .visible.mongo == false and .visible.cdc == false and .visible.writeback == false and .visible.api == false' \
+  '2|.visible.mongo == true and .visible.cdc == true and .visible.writeback == false and .visible.mongot == true and .visible.migrated == true and .visible.direct == false' \
+  '3|.topology == "3" and .visible.writeback == true and .visible.cdc == true and .visible.direct == false and .visible.mongo == true' \
+  'live|.phase == "live" and .topology == "3" and .visible.writeback == true'
+do
+  key="${spec%%|*}"
+  expr="${spec#*|}"
+  curl -sf "$BASE/api/architecture?phase=$key" >"$WORK/phase.json"
+  jq -e "$expr" "$WORK/phase.json" >/dev/null || fail "architecture phase $key: $(cat "$WORK/phase.json")"
+  echo "ok: architecture phase $key"
+done
+curl -sf "$BASE/api/architecture" | jq -e '.phase == "live"' >/dev/null \
+  || fail "phase query changed the live default"
 
 agent="$(curl -sf "$BASE/api/agent/customer?id=CA00000020")"
 [[ "$(jq -r '.care.name' <<<"$agent")" == "$(jq -r '.care.name' <<<"$home")" ]] || fail "agent and app disagree on the name"

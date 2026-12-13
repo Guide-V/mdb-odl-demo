@@ -55,12 +55,18 @@
       </div>
       <aside class="hood">
         <h2>Under the hood</h2>
-        <p>This drawing is <code>GET /api/architecture</code>. Reads are counted on the API. Oracle CPU comes from the load generator. The primary comes from <code>replSetGetStatus</code>. The outbox count is the same one the failure panel uses. CDC lights up only when the projector has applied a batch in the last few seconds.</p>
+        <p>This drawing is <code>GET /api/architecture</code>. Phase 1 sends her tap through the Oracle join. Phases 2 and 3 read the Customer 360 document. Oracle CPU comes from the load generator. The primary comes from <code>replSetGetStatus</code>. The outbox count is the same one the failure panel uses. CDC lights up only when the projector has applied a batch in the last few seconds.</p>
       </aside>
       <article class="sheet arch-sheet">
         <header>
           <h2>How her tap moves</h2>
-          <p class="hint" id="arch-caption">Dots move only when a request, a search, or a CDC batch actually happened.</p>
+          <div class="phase-switch" role="group" aria-label="Architecture phase">
+            <button type="button" data-phase="live" aria-pressed="true">Live</button>
+            <button type="button" data-phase="1">1 Lift and shift</button>
+            <button type="button" data-phase="2">2 Read-only ODL</button>
+            <button type="button" data-phase="3">3 Y-loading</button>
+          </div>
+          <p class="hint" id="arch-caption">Live. This laptop is running phase 3.</p>
         </header>
         <div id="arch-mount"></div>
         <p class="hint arch-fair">Oracle stays the system of record. RAC and Data Guard can scale it and fail it over. What moves on this diagram is cost, complexity, and time.</p>

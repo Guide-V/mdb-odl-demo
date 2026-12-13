@@ -10,6 +10,9 @@ const EDGES = {
   search: "M 400 180 C 400 250, 500 330, 580 340",
   cdc: "M 490 400 C 700 400, 900 340, 900 270 L 900 250",
   writeback: "M 580 230 L 230 230 L 230 430 L 280 430",
+  directPhone: "M 120 112 C 120 280, 160 400, 280 420",
+  directAgent: "M 214 190 C 160 280, 180 460, 280 470",
+  migratedWrite: "M 204 424 L 280 450",
 };
 
 function svg(name, attrs = {}) {
@@ -62,12 +65,14 @@ function buildSvg() {
   root.append(cluster());
   root.append(box("mongot", 580, 300, 210, 86, "mongot", "lucene.thai"));
   root.append(box("oracle", 280, 370, 270, 130, "Oracle CustomerProfileDB", "System of record"));
+  root.append(box("migrated", 24, 390, 176, 72, "Migrated app", "JDBC, unchanged"));
   root.append(label("", 214, 58, "arch-edge-label phone-label"));
   root.append(label("", 214, 198, "arch-edge-label agent-label"));
   root.append(label("CDC", 760, 388, "arch-edge-label cdc-label"));
   root.append(label("Outbox", 250, 218, "arch-edge-label write-label"));
   root.append(label("", 620, 292, "arch-edge-label election-label"));
   root.append(label("", 300, 512, "arch-edge-label lost-label"));
+  root.append(label("", 126, 250, "arch-edge-label direct-label"));
   return root;
 }
 
@@ -160,17 +165,47 @@ function paint(view) {
   if (!mount) return;
   if (!mount.querySelector("#arch-svg")) mount.append(buildSvg());
 
+  const show = view.visible || {
+    phone: true, agent: true, oracle: true, api: true, mongo: true, mongot: true,
+    migrated: false, direct: false, phoneRead: true, agentRead: true, read: true,
+    search: true, cdc: true, writeback: true, migratedWrite: false,
+  };
   const phone = view.edges.phoneRead;
   const agent = view.edges.agentRead;
-  setFlow("phoneRead", phone.flowing);
-  setFlow("agentRead", agent.flowing);
-  setFlow("read", phone.flowing || agent.flowing || (view.load.running && view.load.target === "odl"));
-  setFlow("search", view.edges.search.lit, view.edges.search.lit ? "lit" : "");
-  setFlow("cdc", view.edges.cdc.flowing);
-  setFlow("writeback", false, view.edges.writeback.tone === "waiting" ? "waiting" : "");
+  const direct = view.edges.direct || { flowing: false, ms: null };
+  setFlow("phoneRead", show.phoneRead && phone.flowing);
+  setFlow("agentRead", show.agentRead && agent.flowing);
+  setFlow("read", show.read && (phone.flowing || agent.flowing || (view.load.running && view.load.target === "odl")));
+  setFlow("search", show.search && view.edges.search.lit, view.edges.search.lit ? "lit" : "");
+  setFlow("cdc", show.cdc && view.edges.cdc.flowing);
+  setFlow("writeback", false, show.writeback && view.edges.writeback.tone === "waiting" ? "waiting" : "");
+  setFlow("directPhone", show.direct && direct.flowing);
+  setFlow("directAgent", show.direct && direct.flowing);
+  setFlow("migratedWrite", false);
+  for (const [name, on] of [
+    ["phoneRead", show.phoneRead], ["agentRead", show.agentRead], ["read", show.read],
+    ["search", show.search], ["cdc", show.cdc], ["writeback", show.writeback],
+    ["directPhone", show.direct], ["directAgent", show.direct], ["migratedWrite", show.migratedWrite],
+  ]) {
+    document.querySelector(`[data-edge="${name}"]`)?.classList.toggle("is-off", !on);
+  }
+  for (const [id, on] of [
+    ["phone", show.phone], ["agent", show.agent], ["api", show.api], ["mongo", show.mongo],
+    ["mongot", show.mongot], ["oracle", show.oracle], ["migrated", show.migrated],
+  ]) {
+    document.getElementById(`node-${id}`)?.classList.toggle("is-off", !on);
+  }
 
-  setText(".phone-label", phone.flowing ? (phone.ms == null ? "reading" : `${phone.ms} ms`) : "");
-  setText(".agent-label", agent.flowing ? "reading" : "");
+  setText(".phone-label", show.phoneRead && phone.flowing ? (phone.ms == null ? "reading" : `${phone.ms} ms`) : "");
+  setText(".agent-label", show.agentRead && agent.flowing ? "reading" : "");
+  setText(".direct-label", show.direct && direct.flowing ? (direct.ms == null ? "JDBC" : `${direct.ms} ms · JDBC`) : "");
+  document.querySelector(".phone-label")?.classList.toggle("is-off", !show.phoneRead);
+  document.querySelector(".agent-label")?.classList.toggle("is-off", !show.agentRead);
+  document.querySelector(".direct-label")?.classList.toggle("is-off", !show.direct);
+  document.querySelector(".cdc-label")?.classList.toggle("is-off", !show.cdc);
+  document.querySelector(".write-label")?.classList.toggle("is-off", !show.writeback);
+  document.querySelector(".election-label")?.classList.toggle("is-off", !show.mongo);
+  document.querySelector(".lost-label")?.classList.toggle("is-off", !show.writeback);
   const cdc = view.edges.cdc;
   setText(".cdc-label", cdcLabel(cdc));
   const back = view.edges.writeback;
@@ -187,7 +222,7 @@ function paint(view) {
     : (view.oracle.phase === "starting" ? "Opening" : (view.oracle.hot ? "Serving the spike" : "Up"));
   setText("#node-oracle [data-extra]", [phase, cpu].filter(Boolean).join(" · "));
 
-  document.getElementById("node-mongot").classList.toggle("lit", view.edges.search.lit);
+  document.getElementById("node-mongot").classList.toggle("lit", show.mongot && view.edges.search.lit);
   setText("#node-mongot [data-extra]", view.edges.search.lit ? "Search in flight" : "");
 
   const members = document.getElementById("arch-members");
@@ -211,13 +246,28 @@ function paint(view) {
   lost.textContent = `${view.orders.lost} lost`;
   lost.classList.toggle("bad", view.orders.lost !== 0);
 
+  let status = "";
+  if (view.oracle.hot && view.topology === "1") status = "Her tap is the Oracle join. The spike is on that same database.";
+  else if (view.oracle.hot) status = "Oracle is serving the spike. Her read is on the path this phase draws.";
+  else if (show.writeback && view.oracle.phase === "down") status = "Oracle is down. Waiting writes are in the outbox, not lost.";
+  else if (!view.load.enabled && view.topology === "3") status = "Lite mode leaves the spike off. The phone and the outbox still run.";
   const caption = document.getElementById("arch-caption");
-  if (caption) {
-    if (!view.load.enabled) caption.textContent = "Lite mode: the promo spike is not running. The phone and the outbox still are.";
-    else if (view.oracle.hot) caption.textContent = "The spike is on Oracle. Her read is still the document.";
-    else if (view.oracle.phase === "down") caption.textContent = "CustomerProfileDB is down. Writes wait in the outbox. They are not lost.";
-    else caption.textContent = "Dots move only when a request, a search, or a CDC batch actually happened.";
+  if (caption) caption.textContent = [view.caption, status].filter(Boolean).join(" ");
+  for (const button of document.querySelectorAll("[data-phase]")) {
+    button.setAttribute("aria-pressed", button.dataset.phase === view.phase ? "true" : "false");
   }
+}
+
+async function setPhase(phase) {
+  const panel = document.getElementById("panel-arch");
+  if (panel?.hidden) document.getElementById("tab-arch")?.click();
+  const response = await fetch("/api/architecture/phase", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ phase }),
+  });
+  if (!response.ok) return;
+  paint(await response.json());
 }
 
 async function refreshArchitecture() {
@@ -234,5 +284,16 @@ async function refreshArchitecture() {
 
 document.getElementById("tab-arch")?.addEventListener("click", () => {
   setTimeout(refreshArchitecture, 0);
+});
+document.querySelectorAll("[data-phase]").forEach((button) => {
+  button.addEventListener("click", () => setPhase(button.dataset.phase));
+});
+document.addEventListener("keydown", (event) => {
+  const tag = document.activeElement?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  const phase = { 1: "1", 2: "2", 3: "3", 0: "live" }[event.key];
+  if (!phase) return;
+  event.preventDefault();
+  setPhase(phase);
 });
 setInterval(refreshArchitecture, 700);

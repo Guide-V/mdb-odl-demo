@@ -79,7 +79,7 @@ The click-by-click script is `docs/demo-script.md`. The room watches อัง's
 
 **2 · Call centre.** Search `อัง`. The card is the same document as the phone. A later purchase shows up on both without a reload.
 
-**3 · Promo night.** Start the spike on Oracle, then open **Architecture**. She taps claim promo. Her tap latency is on the banner and on the diagram while Oracle's box heats up with its live CPU. Then serve the spike from the ODL. Her phone does not change. Oracle's CPU drops. RAC could absorb the spike too. It would not be ready by Friday. The same view shows the election, the outbox while Oracle is down, and a fourth replica-set member.
+**3 · The three phases.** Open **Architecture**. Phase 1 is the lift and shift: her tap is the Oracle join, and the spike heats that same database. Phase 2 is the read-only ODL: CDC feeds MongoDB, the new channels read it, and the migrated app is unchanged. Phase 3 is Y-loading: the outbox, the election, and a fourth replica-set member. Live is this laptop running phase 3. Keys 1, 2, 3, and 0. RAC could absorb the spike too. It would not be ready by Friday.
 
 **4 · Kill primary.** The election timer is on the right. Her phone keeps the last screen, with at most a brief retry, and no error page. Restore the node when the room has seen the new primary.
 
