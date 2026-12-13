@@ -61,10 +61,23 @@
         <header>
           <h2>How her tap moves</h2>
           <div class="phase-switch" role="group" aria-label="Architecture phase">
+            <button type="button" data-phase="1">Phase 1 · Lift and shift, ODL alongside</button>
+            <button type="button" data-phase="2">Phase 2 · Move read paths when ready</button>
+            <button type="button" data-phase="3">Phase 3 · Y-loading</button>
             <button type="button" data-phase="live" aria-pressed="true">Live</button>
-            <button type="button" data-phase="1">1 Lift and shift</button>
-            <button type="button" data-phase="2">2 Read-only ODL</button>
-            <button type="button" data-phase="3">3 Y-loading</button>
+          </div>
+          <div id="read-paths" class="read-paths" hidden>
+            <p><strong>Read path.</strong> Each channel starts on Oracle. Flip one channel to MongoDB. Flip it back. The other channel stays where it is.</p>
+            <div class="phase-switch" role="group" aria-label="MyTelco read path">
+              <span>MyTelco</span>
+              <button type="button" data-read-channel="mytelco" data-read-path="oracle" aria-pressed="true">Oracle</button>
+              <button type="button" data-read-channel="mytelco" data-read-path="mongo">MongoDB</button>
+            </div>
+            <div class="phase-switch" role="group" aria-label="Call centre read path">
+              <span>Call centre</span>
+              <button type="button" data-read-channel="agent" data-read-path="oracle" aria-pressed="true">Oracle</button>
+              <button type="button" data-read-channel="agent" data-read-path="mongo">MongoDB</button>
+            </div>
           </div>
           <p class="hint" id="arch-caption">Live. This laptop is running phase 3.</p>
         </header>
@@ -287,7 +300,7 @@
       </div>
       <aside class="hood">
         <h2>Under the hood</h2>
-        <p>The load generator runs the same customer lookup the legacy screen runs: the 8-join on Oracle, or one <code>find</code> on Customer 360. Oracle CPU comes from the container's own cgroup, where 100 is one full core. Switching the spike stops new Oracle reads. It does not stop the answers. RAC can absorb a spike like this. Standing it up is a project, not a Friday afternoon.</p>
+        <p>The load generator runs the same customer lookup the legacy screen runs: the 8-join on Oracle, or one <code>find</code> on Customer 360. Oracle CPU is a share of the cores the container may use, so 100 is all of them. This container has no CPU cap, so that is every core on the machine. Switching the spike stops new Oracle reads. It does not stop the answers. RAC can absorb a spike like this. Standing it up is a project, not a Friday afternoon.</p>
       </aside>
       <article class="sheet peak">
         <header>
@@ -300,16 +313,26 @@
           <button type="button" id="btn-scale" class="ghost">Add a node</button>
         </div>
         <div class="stats" id="load-stats">
-          <div><span id="stat-cpu">–</span><small>Oracle CPU</small></div>
+          <div><span id="stat-cpu">–</span><small id="stat-cpu-note">Oracle CPU</small></div>
           <div><span id="stat-ora-ms">–</span><small>Oracle latency</small></div>
           <div><span id="stat-ora-ops">–</span><small>Oracle reads / s</small></div>
           <div><span id="stat-odl-ms">–</span><small>ODL latency</small></div>
           <div><span id="stat-odl-ops">–</span><small>ODL reads / s</small></div>
         </div>
         <svg id="load-chart" viewBox="0 0 640 170" role="img" aria-label="Oracle CPU and read throughput"></svg>
-        <p class="legend"><i class="swatch cpu"></i> Oracle CPU, one core is 100 <i class="swatch ops"></i> Reads per second on the side serving the spike</p>
+        <p class="legend"><i class="swatch cpu"></i> Oracle CPU, 100 is every core this container may use <i class="swatch ops"></i> Reads per second on the side serving the spike</p>
         <p id="scale-note" class="hint">Adding a node adds a read-only member with no vote. The voters stay mongo1, mongo2, and mongo3, an odd number, so the new node adds read capacity and cannot be elected. It does not split the data. Sharding, which does, is the Atlas story.</p>
         <p id="node-reads" class="odl-status"></p>
+        <article class="legacy-card" id="capacity-card">
+          <h3>Oracle capacity freed</h3>
+          <p id="capacity-body" class="hint">Oracle capacity freed appears after the spike has run on Oracle and on the ODL. Both numbers are a share of the cores this container may use. Nothing is projected.</p>
+        </article>
+        <article class="legacy-card" id="cdc-impact-card">
+          <h3>CDC impact on Oracle</h3>
+          <p class="hint">Same load, once with CDC running and once with CDC paused. The proof of value has to show there is no effect on the limits you set for Oracle. These are this run's readings. Nothing is projected.</p>
+          <button type="button" id="btn-cdc-impact">Measure CDC running and paused</button>
+          <p id="cdc-impact-body" class="hint"></p>
+        </article>
       </article>
     </section>
 
@@ -356,8 +379,10 @@
           </header>
           <div class="peak-actions">
             <button type="button" id="btn-kill-oracle">Kill Oracle</button>
+            <button type="button" id="btn-maintenance">Oracle maintenance window</button>
             <button type="button" id="btn-restore-oracle" class="ghost">Restore Oracle</button>
           </div>
+          <p id="maintenance-note" class="hint"></p>
           <p id="oracle-state" class="odl-status">Oracle is up.</p>
           <p id="oracle-reads" class="hint"></p>
           <p id="drill-customer" class="odl-status"></p>

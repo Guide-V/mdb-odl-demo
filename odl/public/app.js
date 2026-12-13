@@ -476,6 +476,10 @@ function paintLoad(body) {
   loadUi.target = body.target || "oracle";
   const latest = body.latest || {};
   $("stat-cpu").textContent = fmt(latest.oracleCpu, "%");
+  const cores = latest.oracleCores;
+  if ($("stat-cpu-note")) {
+    $("stat-cpu-note").textContent = cores ? `of ${cores} cores allowed` : "Oracle CPU";
+  }
   $("stat-ora-ms").textContent = fmt(latest.oracleLatencyMs, " ms");
   $("stat-ora-ops").textContent = fmt(latest.oracleOps);
   $("stat-odl-ms").textContent = fmt(latest.odlLatencyMs, " ms");
@@ -501,6 +505,14 @@ function paintLoad(body) {
   $("node-reads").textContent = nodeText
     ? `${body.spread || latest.spread ? "Reads spread across secondaries" : "Reads pinned to one secondary"}: ${nodeText}`
     : "";
+  const capacity = body.capacity || {};
+  const capacityBody = $("capacity-body");
+  if (capacityBody) {
+    const coreNote = cores ? ` Each figure is a share of the ${cores} cores this container may use.` : "";
+    capacityBody.textContent = capacity.ready
+      ? `Spike on Oracle: ${capacity.onOracle}% CPU. Spike on the ODL: ${capacity.onOdl}% CPU. Difference on this run: ${capacity.points} percentage points.${coreNote}`
+      : "Oracle capacity freed appears after the spike has run on Oracle and on the ODL. Both numbers are a share of the cores this container may use. Nothing is projected.";
+  }
   drawChart(body.samples || []);
 }
 
@@ -585,10 +597,13 @@ function paintDrill(body) {
     ? ""
     : `Customer 360 reads during the election: ${mongo.readsOk || 0} served, ${mongo.readsFailed || 0} failed.`;
   const oracle = drillUi.oracle;
+  const shown = document.querySelector("[data-phase][aria-pressed='true']")?.dataset.phase || "live";
   const oracleLabel = {
     up: "Oracle is up.",
-    down: "Oracle is down. Customer 360 is still answered from the ODL.",
-    starting: "Oracle is opening. Orders stay queued until it accepts SQL.",
+    down: shown === "1"
+      ? "Maintenance window. A channel still on Oracle cannot reach the database. Flip it to MongoDB and the reads stay up. Purchases pause: there is no outbox yet. At a real cutover, CDC is re-pointed to the new 26ai."
+      : "Oracle is down. Customer 360 is still answered from the ODL. Waiting writes are in the outbox.",
+    starting: "Oracle is opening.",
     unknown: "Checking Oracle.",
   };
   $("oracle-state").textContent = oracleLabel[oracle.phase] || oracle.phase;
@@ -622,7 +637,50 @@ async function postDrill(path) {
 $("btn-kill-primary").addEventListener("click", () => postDrill("/api/drills/kill-primary"));
 $("btn-restore-mongo").addEventListener("click", () => postDrill("/api/drills/restore-mongo"));
 $("btn-kill-oracle").addEventListener("click", () => postDrill("/api/drills/kill-oracle"));
+$("btn-maintenance").addEventListener("click", () => {
+  const shown = document.querySelector("[data-phase][aria-pressed='true']")?.dataset.phase || "live";
+  $("maintenance-note").textContent = shown === "1"
+    ? "Maintenance window. Leave a channel on Oracle and it cannot reach the database. Flip that channel to MongoDB and home, the bill, the balance, the lines, and search stay up. Purchases pause: there is no outbox yet. At a real cutover, CDC is re-pointed to the new 26ai."
+    : "Phase 3 keeps the write. The outbox holds it until Oracle is back. Lost stays at zero.";
+  postDrill("/api/drills/kill-oracle");
+});
 $("btn-restore-oracle").addEventListener("click", () => postDrill("/api/drills/restore-oracle"));
+
+function formatRedo(bytes) {
+  if (!Number.isFinite(bytes)) return "—";
+  if (Math.abs(bytes) >= 1e6) return `${(bytes / 1e6).toFixed(2)} MB/min`;
+  return `${Math.round(bytes / 1000)} KB/min`;
+}
+
+function formatImpact(body) {
+  if (!body || body.status !== "ready") return body?.message || "Measuring the same load with CDC running, then with CDC paused.";
+  const side = (sample) => {
+    const cpu = sample?.cpu == null ? "—" : `${sample.cpu}% CPU`;
+    const join = sample?.latencyMs == null ? "—" : `${sample.latencyMs} ms`;
+    return `${cpu} · redo ${formatRedo(sample?.redoBytesPerMin)} · join ${join}`;
+  };
+  const diff = body.difference || {};
+  return [
+    `CDC running: ${side(body.running)}`,
+    `CDC paused: ${side(body.paused)}`,
+    `Difference, running minus paused: ${diff.cpu} percentage points CPU · redo ${formatRedo(diff.redoBytesPerMin)} · join ${diff.latencyMs} ms`,
+  ].join(" ");
+}
+
+$("btn-cdc-impact")?.addEventListener("click", async () => {
+  const note = $("cdc-impact-body");
+  $("btn-cdc-impact").disabled = true;
+  note.textContent = "Measuring. CDC stays running for a short window, then pauses, then starts again. Same load both times.";
+  try {
+    const response = await fetch("/api/cdc/impact", { method: "POST" });
+    const body = await response.json();
+    note.textContent = response.ok ? formatImpact(body) : (body.message || "The measurement did not finish.");
+  } catch (error) {
+    note.textContent = error.message;
+  } finally {
+    $("btn-cdc-impact").disabled = false;
+  }
+});
 
 setInterval(() => {
   if (drillUi.mongo.phase === "electing" && drillUi.mongo.startedAt) {
@@ -752,10 +810,19 @@ function renderAgentResults(customers) {
 }
 
 async function agentSearch(query) {
-  const result = await getJson(`/api/agent/search?q=${encodeURIComponent(query)}`);
+  let result;
+  try {
+    result = await getJson(`/api/agent/search?q=${encodeURIComponent(query)}`);
+  } catch (error) {
+    $("agent-source").textContent = error.message;
+    renderAgentResults([]);
+    return;
+  }
   $("agent-source").textContent = result.source === "search"
     ? "MongoDB Search · lucene.thai"
-    : result.source;
+    : result.source === "oracle"
+      ? "Oracle · the lifted app's lookup"
+      : result.source;
   agent.collapsed = false;
   renderAgentResults(result.customers || []);
 }

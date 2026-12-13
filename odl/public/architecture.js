@@ -199,8 +199,8 @@ function paint(view) {
   setFlow("directAgent", show.direct && direct.flowing);
   setFlow("migratedWrite", false);
   setFlow("exportFile", show.ftpPath && view.edges.export?.flowing);
-  setFlow("ftpHop", show.ftpPath && view.edges.export?.flowing && view.topology === "1");
-  setFlow("legacyHop", show.ftpPath && view.edges.export?.flowing && view.topology === "1");
+  setFlow("ftpHop", show.ftpPath && view.edges.export?.flowing && (view.topology === "1" || view.phase === "1"));
+  setFlow("legacyHop", show.ftpPath && view.edges.export?.flowing && (view.topology === "1" || view.phase === "1"));
   setFlow("sqlHop", show.sqlPath && view.edges.sql?.flowing);
   setFlow("dataApiHop", show.dataApi && view.edges.dataApi?.flowing);
   for (const [name, on] of [
@@ -240,7 +240,7 @@ function paint(view) {
   const oracle = document.getElementById("node-oracle");
   oracle.classList.toggle("hot", view.oracle.hot);
   oracle.classList.toggle("down", view.oracle.phase === "down" || view.oracle.phase === "starting");
-  const cpu = view.oracle.cpu == null ? "" : `${Math.round(view.oracle.cpu)}% CPU`;
+  const cpu = view.oracle.cpu == null ? "" : `${view.oracle.cpu}% CPU`;
   const phase = view.oracle.phase === "down"
     ? "Down · still the system of record"
     : (view.oracle.phase === "starting" ? "Opening" : (view.oracle.hot ? "Serving the spike" : "Up"));
@@ -275,14 +275,27 @@ function paint(view) {
   lost.classList.toggle("bad", view.orders.lost !== 0);
 
   let status = "";
-  if (view.oracle.hot && view.topology === "1") status = "Her tap is the Oracle join. The spike is on that same database.";
+  const oracleDown = view.oracle.phase === "down" || view.oracle.phase === "starting";
+  if (view.topology === "1" && oracleDown) {
+    const mine = view.readPaths?.mytelco === "mongo" ? "MongoDB" : "Oracle";
+    const desk = view.readPaths?.agent === "mongo" ? "MongoDB" : "Oracle";
+    status = `Maintenance window. MyTelco is on ${mine}. The call centre is on ${desk}. A channel left on Oracle cannot reach the database. A channel flipped to MongoDB keeps home, the bill, the balance, the lines, and search. Purchases pause: there is no outbox yet. At a real cutover, CDC is re-pointed to the new 26ai.`;
+  } else if (view.oracle.hot && view.topology === "1") status = "Her tap is the Oracle join, until that channel is flipped. The spike is on that same database.";
   else if (view.oracle.hot) status = "Oracle is serving the spike. Her read is on the path this phase draws.";
-  else if (show.writeback && view.oracle.phase === "down") status = "Oracle is down. Waiting writes are in the outbox, not lost.";
+  else if (show.writeback && oracleDown) status = "Oracle is down. Waiting writes are in the outbox, not lost.";
   else if (!view.load.enabled && view.topology === "3") status = "Lite mode leaves the spike off. The phone and the outbox still run.";
   const caption = document.getElementById("arch-caption");
   if (caption) caption.textContent = [view.caption, status].filter(Boolean).join(" ");
   for (const button of document.querySelectorAll("[data-phase]")) {
     button.setAttribute("aria-pressed", button.dataset.phase === view.phase ? "true" : "false");
+  }
+  const paths = document.getElementById("read-paths");
+  if (paths) {
+    paths.hidden = view.phase !== "1";
+    for (const button of paths.querySelectorAll("[data-read-channel]")) {
+      const selected = view.readPaths?.[button.dataset.readChannel] === button.dataset.readPath;
+      button.setAttribute("aria-pressed", selected ? "true" : "false");
+    }
   }
 }
 
@@ -315,6 +328,17 @@ document.getElementById("tab-arch")?.addEventListener("click", () => {
 });
 document.querySelectorAll("[data-phase]").forEach((button) => {
   button.addEventListener("click", () => setPhase(button.dataset.phase));
+});
+document.getElementById("read-paths")?.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-read-channel]");
+  if (!button) return;
+  const response = await fetch("/api/architecture/reads", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ channel: button.dataset.readChannel, path: button.dataset.readPath }),
+  });
+  if (!response.ok) return;
+  paint(await response.json());
 });
 document.addEventListener("keydown", (event) => {
   const tag = document.activeElement?.tagName;

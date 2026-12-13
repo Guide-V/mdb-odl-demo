@@ -148,9 +148,9 @@ curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
 [[ "$(jq -r '.oracle.role' "$WORK/arch.json")" == "system of record" ]] || fail "architecture oracle role"
 echo "ok: architecture lit mongot for แพ็กเกจ"
 for spec in \
-  '1|.topology == "1" and .visible.direct == true and .visible.mongo == false and .visible.cdc == false and .visible.writeback == false and .visible.api == false' \
-  '2|.visible.mongo == true and .visible.cdc == true and .visible.writeback == false and .visible.mongot == true and .visible.migrated == true and .visible.direct == false' \
-  '3|.topology == "3" and .visible.writeback == true and .visible.cdc == true and .visible.direct == false and .visible.mongo == true' \
+  '1|.topology == "1" and .visible.direct == true and .visible.mongo == true and .visible.cdc == true and .visible.sqlPath == false and .visible.writeback == false and .readPaths.mytelco == "oracle"' \
+  '2|.visible.mongo == true and .visible.cdc == true and .visible.writeback == false and .visible.sqlPath == true and .visible.direct == false and .visible.migrated == true' \
+  '3|.topology == "3" and .visible.writeback == true and .visible.cdc == true and .visible.direct == false and .visible.mongo == true and .visible.dataApi == true' \
   'live|.phase == "live" and .topology == "3" and .visible.writeback == true'
 do
   key="${spec%%|*}"
@@ -180,8 +180,21 @@ curl -sf -H "x-api-key: odl-demo" "$BASE/api/v1/customers/CA00000020" >"$WORK/ap
 jq -e '.api == "v1" and (.name | contains("อัง")) and (.ms | type == "number")' "$WORK/api.json" >/dev/null \
   || fail "Customer 360 API is $(cat "$WORK/api.json")"
 echo "ok: phase 3 API $(jq -r '.name' "$WORK/api.json") in $(jq -r '.ms' "$WORK/api.json") ms"
-curl -sf "$BASE/api/architecture?phase=1" | jq -e '.visible.ftpPath == true and .visible.sqlPath == false and .visible.dataApi == false' >/dev/null \
-  || fail "phase 1 diagram still shows the SQL path"
+curl -sf "$BASE/api/architecture?phase=1" | jq -e '.visible.ftpPath == true and .visible.sqlPath == false and .visible.dataApi == false and .readPaths.mytelco == "oracle"' >/dev/null \
+  || fail "phase 1 diagram did not keep the file and the Oracle read path"
+curl -sf -X POST -H 'content-type: application/json' -d '{"phase":"1"}' "$BASE/api/architecture/phase" >/dev/null
+curl -sf -X POST -H 'content-type: application/json' -d '{"channel":"mytelco","path":"mongo"}' "$BASE/api/architecture/reads" \
+  | jq -e '.readPaths.mytelco == "mongo" and .readPaths.agent == "oracle" and .visible.phoneRead == true' >/dev/null \
+  || fail "flipping MyTelco to MongoDB did not move only that channel"
+curl -sf "$BASE/api/app/home?id=CA00000020" | jq -e '.source == "customer360"' >/dev/null \
+  || fail "MyTelco did not read MongoDB after the flip"
+curl -sf -X POST -H 'content-type: application/json' -d '{"channel":"mytelco","path":"oracle"}' "$BASE/api/architecture/reads" \
+  | jq -e '.readPaths.mytelco == "oracle" and .visible.phoneRead == false' >/dev/null \
+  || fail "flipping MyTelco back did not restore the Oracle read"
+curl -sf "$BASE/api/app/home?id=CA00000020" | jq -e '.source == "oracle"' >/dev/null \
+  || fail "MyTelco did not read Oracle after flipping back"
+curl -sf -X POST -H 'content-type: application/json' -d '{"phase":"live"}' "$BASE/api/architecture/phase" >/dev/null
+echo "ok: MyTelco read path flipped to MongoDB and back to Oracle"
 curl -sf "$BASE/api/architecture?phase=2" | jq -e '.visible.sqlPath == true and .visible.ftpPath == true and .visible.dataApi == false' >/dev/null \
   || fail "phase 2 diagram did not keep FTP beside SQL"
 curl -sf "$BASE/api/architecture?phase=3" | jq -e '.visible.dataApi == true and .visible.sqlPath == true' >/dev/null \

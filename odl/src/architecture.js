@@ -6,6 +6,7 @@ export const READ_WINDOW_MS = 2500;
 export const CDC_FRESH_MS = 5000;
 export const SEARCH_FRESH_MS = 4000;
 export const PHONE_MS_FRESH_MS = 5000;
+// Share of the cores the Oracle container may use. 100 is all of them.
 export const ORACLE_HOT_CPU = 15;
 
 export function memberId(name) {
@@ -96,6 +97,7 @@ export function buildArchitecture({
     oracle: {
       phase: oraclePhase,
       cpu,
+      cores: Number.isFinite(latest.oracleCores) ? latest.oracleCores : null,
       hot,
       role: "system of record",
     },
@@ -165,9 +167,9 @@ export function buildArchitecture({
 
 export const PHASE_CAPTIONS = {
   live: "Live. This laptop is running phase 3: channels read and write MongoDB, the outbox keeps Oracle current, and a legacy app calls the Customer 360 API.",
-  1: "Phase 1, lift and shift. JDBC only. The 10–20 legacy apps still read last night's file from FTP. The risk is that every channel still waits on Oracle.",
-  2: "Phase 2, read-only ODL. CDC feeds MongoDB. The billing report reads it through the SQL Interface. The other legacy apps stay on FTP. No code change to the migrated app.",
-  3: "Phase 3, Y-loading. Channels also write to MongoDB. A second legacy app calls the versioned Customer 360 API. The outbox keeps Oracle, the system of record, in sync.",
+  1: "Phase 1, lift and shift, with the ODL alongside. The lifted app and every channel keep reading Oracle, the same code and the same JDBC driver. CDC fills the ODL beside it, and nothing reads from it until a channel is flipped. Flip that channel back and it reads Oracle again. The legacy apps stay on last night's file.",
+  2: "Phase 2, move read paths when a channel is ready. The channels read the ODL. The billing report uses the SQL Interface. The other legacy apps stay on the file. The lifted app does not change.",
+  3: "Phase 3, Y-loading. Channels write to MongoDB. The outbox keeps Oracle, the system of record, in sync. A legacy app calls the Customer 360 API. Legacy modules retire one at a time.",
 };
 
 export function normalizePhase(phase) {
@@ -175,34 +177,64 @@ export function normalizePhase(phase) {
   return key === "1" || key === "2" || key === "3" || key === "live" ? key : "live";
 }
 
+export const DEFAULT_READ_PATHS = { mytelco: "oracle", agent: "oracle" };
+
+export function normalizeReadPaths(paths) {
+  const next = { ...DEFAULT_READ_PATHS };
+  for (const channel of ["mytelco", "agent"]) {
+    if (paths?.[channel] === "mongo" || paths?.[channel] === "oracle") next[channel] = paths[channel];
+  }
+  return next;
+}
+
+// Phase 1 starts every channel on Oracle. Phase 2 and phase 3 have already moved the reads.
+export function channelReadsOracle(phase, paths, channel) {
+  if (normalizePhase(phase) !== "1") return false;
+  return normalizeReadPaths(paths)[channel] !== "mongo";
+}
+
+export function purchasePauses(phase) {
+  return normalizePhase(phase) === "1";
+}
+
+export function billingFromFile(phase) {
+  return normalizePhase(phase) === "1";
+}
+
 // Hides the boxes and arrows that do not exist in that phase.
 // Live numbers stay on the payload; the picture only shows the ones this phase owns.
 export function applyPhase(view, phase = "live") {
   const key = normalizePhase(phase);
   const topology = key === "live" ? "3" : key;
+  const paths = normalizeReadPaths(view.readPaths);
+  const phoneOracle = channelReadsOracle(key, paths, "mytelco");
+  const agentOracle = channelReadsOracle(key, paths, "agent");
+  const alongside = topology === "1";
+  const moved = topology === "2" || topology === "3";
+  const writes = topology === "3";
   const visible = {
     phone: true,
     agent: true,
     oracle: true,
-    api: topology !== "1",
-    mongo: topology !== "1",
-    mongot: topology !== "1",
-    migrated: topology === "2",
-    direct: topology === "1",
-    phoneRead: topology !== "1",
-    agentRead: topology !== "1",
-    read: topology !== "1",
-    search: topology !== "1",
-    cdc: topology !== "1",
-    writeback: topology === "3",
-    migratedWrite: topology === "2",
+    api: moved || alongside,
+    mongo: moved || alongside,
+    mongot: moved || alongside,
+    migrated: alongside || topology === "2",
+    direct: alongside && (phoneOracle || agentOracle),
+    phoneRead: moved || (alongside && !phoneOracle),
+    agentRead: moved || (alongside && !agentOracle),
+    read: moved || (alongside && (!phoneOracle || !agentOracle)),
+    search: moved || (alongside && !agentOracle),
+    cdc: moved || alongside,
+    writeback: writes,
+    migratedWrite: topology === "2" || (alongside && (phoneOracle || agentOracle)),
     batch: true,
     ftp: true,
     legacyApps: true,
     ftpPath: true,
-    sqlNode: topology !== "1",
-    sqlPath: topology !== "1",
-    dataApi: topology === "3",
+    sqlNode: moved,
+    sqlPath: moved,
+    dataApi: writes,
   };
   const phone = view.edges?.phoneRead || { flowing: false, count: 0, ms: null };
   const agent = view.edges?.agentRead || { flowing: false, count: 0 };
@@ -210,14 +242,17 @@ export function applyPhase(view, phase = "live") {
     ...view,
     phase: key,
     topology,
+    readPaths: paths,
     caption: PHASE_CAPTIONS[key],
     visible,
     edges: {
       ...view.edges,
       direct: {
-        flowing: topology === "1" && (phone.flowing || agent.flowing),
-        ms: topology === "1" ? phone.ms : null,
-        count: topology === "1" ? (phone.count || 0) + (agent.count || 0) : 0,
+        flowing: alongside && ((phoneOracle && phone.flowing) || (agentOracle && agent.flowing)),
+        ms: alongside && phoneOracle ? phone.ms : null,
+        count: alongside && (phoneOracle || agentOracle)
+          ? (phoneOracle ? (phone.count || 0) : 0) + (agentOracle ? (agent.count || 0) : 0)
+          : 0,
       },
     },
   };

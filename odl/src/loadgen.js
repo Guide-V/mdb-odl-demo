@@ -9,7 +9,8 @@ import oracledb from "oracledb";
 import { mongoClient } from "./mongo.js";
 import { legacyJoinSql, oracleConnectString } from "./legacysql.js";
 import { ODL_DB } from "./tables.js";
-import { cpuPercent, percentile, randomCustomerId } from "./metrics.js";
+import { capacityFreed } from "./capacity.js";
+import { allowedCoreCount, cpuPercent, cpuShare, percentile, randomCustomerId } from "./metrics.js";
 
 const port = Number(process.env.LOAD_PORT || 3001);
 const seed = Number(process.env.SEED_ACCOUNTS || 20000);
@@ -30,6 +31,9 @@ const state = {
   odlErrors: 0,
   samples: [],
   lastCpu: null,
+  cpuOnOracle: null,
+  cpuOnOdl: null,
+  cores: null,
 };
 
 function log(message) {
@@ -52,11 +56,11 @@ async function readJson(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-function dockerStats(name) {
+function dockerGet(path) {
   return new Promise((resolve) => {
     const req = http.request({
       socketPath: process.env.DOCKER_SOCKET || "/var/run/docker.sock",
-      path: `/containers/${encodeURIComponent(name)}/stats?stream=false`,
+      path,
       method: "GET",
       timeout: 4000,
     }, (res) => {
@@ -68,7 +72,7 @@ function dockerStats(name) {
           return;
         }
         try {
-          resolve(cpuPercent(JSON.parse(Buffer.concat(chunks).toString("utf8"))));
+          resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
         } catch {
           resolve(null);
         }
@@ -83,11 +87,39 @@ function dockerStats(name) {
   });
 }
 
+let hostCpu = null;
+
+async function oracleCpuReading(name) {
+  const stats = await dockerGet(`/containers/${encodeURIComponent(name)}/stats?stream=false`);
+  if (!stats) return null;
+  if (!hostCpu) {
+    const info = await dockerGet(`/containers/${encodeURIComponent(name)}/json`);
+    const host = info?.HostConfig || {};
+    hostCpu = {
+      nanoCpus: host.NanoCpus || 0,
+      cpuQuota: host.CpuQuota || 0,
+      cpuPeriod: host.CpuPeriod || 0,
+    };
+  }
+  const online = stats.cpu_stats?.online_cpus || stats.cpu_stats?.cpu_usage?.percpu_usage?.length || 0;
+  const cores = allowedCoreCount({ ...hostCpu, onlineCpus: online });
+  const raw = cpuPercent(stats);
+  return { raw, share: cpuShare(raw, cores), cores };
+}
+
+function rememberCpu() {
+  if (!state.running || !Number.isFinite(state.lastCpu)) return;
+  if (state.target === "oracle") state.cpuOnOracle = state.lastCpu;
+  if (state.target === "odl") state.cpuOnOdl = state.lastCpu;
+}
+
 function snapshot() {
+  rememberCpu();
   const point = {
     t: Date.now(),
     target: state.target,
     oracleCpu: state.lastCpu,
+    oracleCores: state.cores,
     oracleLatencyMs: percentile(state.oracleLat, 50),
     odlLatencyMs: percentile(state.odlLat, 50),
     oracleOps: state.oracleOps,
@@ -121,6 +153,7 @@ function statsBody() {
     concurrency,
     latest,
     samples: state.samples,
+    capacity: capacityFreed(state.cpuOnOracle, state.cpuOnOdl),
   };
 }
 
@@ -228,7 +261,9 @@ for (let i = 0; i < concurrency * 4; i += 1) {
 async function sampleLoop() {
   while (true) {
     const started = Date.now();
-    state.lastCpu = await dockerStats(oracleContainer);
+    const reading = await oracleCpuReading(oracleContainer);
+    state.lastCpu = reading?.share ?? null;
+    if (reading?.cores) state.cores = reading.cores;
     if (state.target === "odl" || state.spread) await refreshHosts();
     snapshot();
     const wait = Math.max(200, 1000 - (Date.now() - started));

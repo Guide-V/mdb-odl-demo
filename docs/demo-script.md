@@ -2,7 +2,7 @@
 
 Audience: a telco's architects, and the business analysts who feel the pain before they see a diagram.
 
-The screen is split. **Left:** อัง's phone, the self-care app **MyTelco** (an invented brand). **Right:** Architecture. Thai is the default. Keys **1**, **2**, **3** switch the phase. **0** returns to Live, which is this laptop running phase 3.
+The screen is split. **Left:** อัง's phone, the self-care app **MyTelco** (an invented brand). **Right:** Architecture. Thai is the default. Keys **1**, **2**, and **3** are the three phases. **0** returns to Live, which is this laptop running phase 3.
 
 Persona: **อัง นาคินทร์**, customer account `CA00000020`. She is already in the seed. Her main line is 5G Max, she has a Family Share line, and account 20 also has fibre. Stay with her for every act.
 
@@ -14,31 +14,57 @@ Be fair about Oracle. RAC and Data Guard exist. The claim is cost, complexity, a
 
 Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
-Press **1** before you say anything about the picture.
+Press **1** for phase 1. The switches under the phase buttons start on Oracle.
 
 ---
 
-## Phase 1 — Lift and shift
+## Phase 1 — Lift and shift, ODL alongside
 
-**Say.** "They already decided the first move. The critical app goes to Oracle 26ai, with the Oracle driver it has today. No code change. The only ask is that data access sits behind one layer the app owns. Oracle is the only database. MyTelco and the call centre hit it directly. The 10 to 20 legacy apps do not move either. They still read last night's billing file, the one Oracle exports onto FTP."
+**Say.** "They already decided the first move. The critical app goes to Oracle 26ai, with the driver it has today. No code change. The lifted app and every channel keep reading Oracle. CDC fills an operational data layer beside that, and nothing reads it until you flip a channel. MyTelco has a switch. The call centre has its own. Each one starts on Oracle. Flip one, and flip it back. The other stays. The 10 to 20 legacy apps still read last night's billing file."
 
-**Point.** The legacy billing report under the diagram. Its data age says last night.
+**Point.** Both switches, on Oracle. Then the legacy billing report. Its data age says last night.
 
-**Click.** *Peak night*. Press **Start the spike**. Leave the reads on Oracle. Come back to **Architecture**. It should still be phase 1.
+**Click.** *Peak night*. Press **Start the spike**. Leave the reads on Oracle. Come back to **Architecture**. It should still be phase 1, switches still on Oracle.
 
 **Tap, on the phone.** Home, then **กดรับโปร**.
 
-**Say, pointing at her milliseconds, then at the Oracle box.** "That number is the join. On the measured run it was 132 ms while Oracle was at 96.5 percent CPU. The box is hot because the spike is the same database. RAC would absorb this. It would not be ready by Friday, and every new channel would still be waiting on it. The billing report is still last night's file."
+**Say, pointing at her milliseconds, then at the Oracle box.** "That number is the join, on the JDBC driver they already have. The CPU on the box is a share of the cores this container may use. 100 would be all of them. RAC would absorb a night like this. It would not be ready by Friday. The billing report is still last night's file."
 
-**Takeaway.** Lift and shift is a real project. It does not give the new channel its own read path.
+**Takeaway.** The lift does not depend on anyone reading MongoDB. The ODL is being filled. The switch is how a channel tries it, and how they undo that.
 
 ---
 
-## Phase 2 — Read-only ODL
+## Oracle maintenance window
+
+Stay on phase 1. Both switches on Oracle.
+
+**Click.** *When things fail*. **Oracle maintenance window**.
+
+**Say.** "CustomerProfileDB is down for an upgrade, or for the cutover. MyTelco is still pointed at Oracle, so it says it cannot reach the database."
+
+**Flip MyTelco to MongoDB.** Tap Home, the bill, the lines. Search `แพ็กเกจ` or `อัง`.
+
+**Say.** "That channel is now on MongoDB. Home, the bill, the balance, and the lines stay. Thai search stays. The call centre stays if you flip that switch too. She can try to buy the eSIM. The phone says purchases pause. This phase has no outbox yet. Flip MyTelco back to Oracle and the phone cannot reach the database again. At a real cutover, CDC is re-pointed to the new 26ai. The caption says that."
+
+**Click.** **Restore Oracle**. Flip any channel you moved back to Oracle before you leave phase 1.
+
+---
+
+## CDC impact on Oracle
+
+**Click.** *Peak night*. Leave the spike on Oracle, so the load is the same for both windows. Press **Measure CDC running and paused**.
+
+**Say.** "Same load. CDC running, then CDC paused. Oracle CPU, redo per minute, and the join. The difference is running minus paused. The proof of value has to set this next to the limits you choose. This card does not project."
+
+**Oracle capacity freed** is the other card. It is the spike on Oracle minus the spike on the ODL, on the same 0 to 100 scale. Say which card you are pointing at.
+
+---
+
+## Phase 2 — Move read paths when ready
 
 **Press 2.**
 
-**Say.** "Phase 2 does not touch the migrated app. Log-based CDC streams Oracle into a MongoDB replica set. MyTelco, the call centre, and Thai search read the ODL. The billing report stops waiting for the file. It runs one read-only SQL query through the MongoDB SQL Interface, Enterprise Advanced, over JDBC:"
+**Say.** "When a channel is ready, its reads move. The lifted app does not change. The billing report stops waiting for the file. It runs one read-only SQL query through the MongoDB SQL Interface, Enterprise Advanced, over JDBC:"
 
 ```sql
 SELECT name, accountId, accountNo, status
@@ -105,8 +131,8 @@ curl -s -H "x-api-key: odl-demo" \
 
 **Press 3** if you moved away. **Say.**
 
-1. "Phase 1 is the lift and shift you already planned. One data-access layer, or the next two phases have nothing to attach to."
-2. "Phase 2 puts CDC beside that app. New channels read MongoDB. The migrated code stays put."
+1. "Phase 1 is the lift, with CDC filling an ODL that nobody reads until a channel is flipped. Flip it back the same way."
+2. "Phase 2 moves a read path when that channel is ready. The billing report can use the SQL Interface. The other legacy apps stay on the file."
 3. "Phase 3 lets those channels write. The outbox keeps Oracle honest until you retire one module at a time."
 
 **Say.** "This laptop is one region. A second region is Data Guard or GoldenGate on the Oracle side, and another replica set on this side. The ODL does not skip that decision. It means you do not have to start there."
@@ -124,7 +150,7 @@ curl -s "http://localhost:3000/api/legacy/billing?phase=1"
 curl -s "http://localhost:3000/api/legacy/billing?phase=2"
 ```
 
-Phase 1 of that pair is the nightly file. Phase 2 is the SQL query. The query string on the screen is the `SELECT` above.
+`phase=1` is the nightly file. `phase=2` is the SQL query. The query string on the screen is the `SELECT` above.
 
 ---
 
@@ -132,8 +158,9 @@ Phase 1 of that pair is the nightly file. Phase 2 is the SQL query. The query st
 
 | What you see | What to do |
 |---|---|
-| Phase 1 and her phone sits on กำลังเชื่อมต่อใหม่ | Oracle is not answering the join. Phase 1 reads Oracle for real. Wait, or press 2 to read the ODL. |
+| Phase 1, switch on Oracle, and her phone says it cannot reach the database | Oracle is down and that channel still reads Oracle. Flip the switch to MongoDB. |
 | The phone says กำลังเชื่อมต่อใหม่ in phase 2 or 3 | That is the retry. Wait. Do not reload. The last screen stays up. |
+| She buys in phase 1 and the banner says purchases pause | There is no outbox yet. Press 3 for the write. |
 | Name search is briefly empty after Kill primary | `mongot` is reconnecting to the new primary. Wait a few seconds and search again. The analyzer is still `lucene.thai`. |
 | Spike button says lite mode | The stack was started with `./scripts/demo.sh up --lite`. Phase 1 and 2 still draw. The CPU number stays hidden because the spike is not running. Restart without `--lite` for the promo night. |
 | Election takes longer than a few seconds | That is the real election. Read the timer. Do not apologise for it. |

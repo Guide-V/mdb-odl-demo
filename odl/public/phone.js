@@ -26,6 +26,8 @@ const copy = {
     activating: "กำลังเปิดใช้",
     active: "ใช้งานแล้ว",
     retry: "กำลังเชื่อมต่อใหม่",
+    unreachable: "ติดต่อฐานข้อมูลไม่ได้",
+    paused: "การซื้อหยุดไว้ก่อน เฟสนี้ยังไม่มี outbox",
     balance: "เงินคงเหลือ",
     topupHint: "เติมแล้วใช้ได้ทันที ระบบจะซิงก์กลับไปที่บิล",
     searchPh: "ค้นหาแพ็กเกจหรือบริการเสริม",
@@ -66,6 +68,8 @@ const copy = {
     activating: "Activating",
     active: "Active",
     retry: "Trying again",
+    unreachable: "Can't reach the database",
+    paused: "Purchases pause. This phase has no outbox yet.",
     balance: "Balance",
     topupHint: "The balance updates here. Oracle catches up from the outbox.",
     searchPh: "Find a plan or add-on",
@@ -95,6 +99,8 @@ const phone = {
   query: "",
   promo: null,
   retry: false,
+  notice: "",
+  holdUntil: 0,
   inflight: false,
   signature: "",
   scroll: 0,
@@ -179,7 +185,8 @@ function renderChrome() {
   screenRoot.querySelector("[data-brand]").textContent = text.brand;
   const retry = screenRoot.querySelector("[data-retry]");
   retry.hidden = !phone.retry;
-  retry.textContent = text.retry;
+  retry.textContent = text[phone.notice] || text.retry;
+  screenRoot.classList.toggle("is-unreachable", phone.notice === "unreachable" && phone.retry);
   for (const button of screenRoot.querySelectorAll("[data-lang]")) {
     button.setAttribute("aria-pressed", button.dataset.lang === phone.lang ? "true" : "false");
   }
@@ -462,6 +469,24 @@ function shell() {
 
 let refreshGen = 0;
 
+function noteFrom(body, status) {
+  if (body?.code === "unreachable" || status === 503) return "unreachable";
+  if (body?.code === "paused") return "paused";
+  return "retry";
+}
+
+function showNotice(kind) {
+  phone.retry = true;
+  phone.notice = kind;
+  if (kind === "paused") phone.holdUntil = Date.now() + 12000;
+}
+
+function clearNotice() {
+  if (phone.notice === "paused" && Date.now() < phone.holdUntil) return;
+  phone.retry = false;
+  phone.notice = "";
+}
+
 async function refresh() {
   const gen = ++refreshGen;
   if (phone.inflight) return;
@@ -475,8 +500,12 @@ async function refresh() {
   try {
     const started = performance.now();
     const response = await fetch(`/api/app/home?id=${PERSONA}`);
-    if (!response.ok) throw new Error("home");
-    const body = await response.json();
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (gen === refreshGen) showNotice(noteFrom(body, response.status));
+      if (screenRoot.querySelector("[data-retry]")) renderChrome();
+      return;
+    }
     reportPhone(Math.max(1, Math.round(performance.now() - started)));
     if (gen !== refreshGen) {
       follow = true;
@@ -486,7 +515,7 @@ async function refresh() {
     const changed = signature !== phone.signature;
     phone.home = body;
     phone.signature = signature;
-    phone.retry = false;
+    clearNotice();
     if (changed || !screenRoot.querySelector("[data-scroll]")) renderScreen();
     else renderChrome();
   } catch {
@@ -538,13 +567,16 @@ async function claimPromo() {
       body: JSON.stringify({ accountId: PERSONA }),
     });
     const body = await response.json();
-    if (!response.ok) throw new Error(body.message || "promo");
+    if (!response.ok) {
+      showNotice(noteFrom(body, response.status));
+      return;
+    }
     const clientMs = Math.max(1, Math.round(performance.now() - started));
     phone.promo = { offer: body.offer, clientMs, serverMs: body.ms };
     reportPhone(clientMs);
-    phone.retry = false;
+    clearNotice();
   } catch {
-    phone.retry = true;
+    showNotice("retry");
   } finally {
     if (button) button.disabled = false;
     renderScreen();
@@ -559,11 +591,16 @@ async function buy(sku, button) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ accountId: PERSONA, sku }),
     });
-    if (!response.ok) throw new Error("purchase");
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      showNotice(noteFrom(body, response.status));
+      return;
+    }
     phone.signature = "";
     await refresh();
   } catch {
-    phone.retry = true;
+    showNotice("retry");
+  } finally {
     button.disabled = false;
     renderChrome();
   }
@@ -578,11 +615,15 @@ async function runSearch(query) {
   try {
     const response = await fetch(`/api/app/search?q=${encodeURIComponent(query)}`);
     const body = await response.json();
-    if (!response.ok) throw new Error("search");
-    phone.results = body.results || [];
-    phone.retry = false;
+    if (!response.ok) {
+      showNotice(noteFrom(body, response.status));
+      phone.results = [];
+    } else {
+      phone.results = body.results || [];
+      clearNotice();
+    }
   } catch {
-    phone.retry = true;
+    showNotice("retry");
   }
   renderScreen();
   const input = document.getElementById("phone-search");

@@ -4,13 +4,13 @@ A laptop demo of how MongoDB runs **alongside** a telco's legacy Oracle CRM esta
 
 The app is **MyTelco**, an invented brand. It is Thai by default, with an English toggle. Home, bill, add-ons, top-up, and plan search all read her Customer 360 document (plan search uses a small catalog collection and `lucene.thai`). A purchase commits to that document and the outbox together, then sync-back merges it into CustomerProfileDB. The call-centre tab looks her up with the same Thai search and shows the same document, live.
 
-The Architecture tab tells the same story in three phases. Keys **1**, **2**, **3**, and **0** switch the picture. **0** is Live, which is this laptop running phase 3.
+The Architecture tab tells the story in three phases. Keys **1**, **2**, **3**, and **0** switch the picture. **0** is Live, which is this laptop running phase 3.
 
 | Phase | What moves | What stays |
 |---|---|---|
-| **1 · Lift and shift** | The critical app moves to Oracle 26ai on its normal Oracle/JDBC driver. No code changes. The only ask is that data access sits behind one layer the app owns. | Oracle is the only database. The 10–20 legacy apps still read the nightly batch file over FTP. |
-| **2 · Read-only ODL** | Log-based CDC (Debezium, Kafka, MongoDB) feeds a read-only Operational Data Layer. The migrated app does not change. Reporting-style legacy apps, such as the billing report, move from the FTP file to a live read-only SQL query through the MongoDB SQL Interface (Enterprise Advanced, JDBC, MongoSQL SQL-92, schema from the SQL Schema Builder), when that app is ready. | The other legacy apps stay on the nightly file. Oracle stays the system of record. |
-| **3 · Y-loading** | Channels write to MongoDB first. An outbox syncs those writes back to Oracle. The remaining legacy apps call the versioned Customer 360 API, `GET /api/v1/customers/{id}`, with the key `odl-demo`. A call with no key gets 401. | Oracle stays the system of record. RAC and Data Guard still exist. The pain is cost, complexity, and time to scale. |
+| **1 · Lift and shift, ODL alongside** | The critical app moves to Oracle 26ai on its normal Oracle/JDBC driver. No code changes. CDC fills an Operational Data Layer beside it. Nothing reads from the ODL until someone flips a channel. MyTelco and the call centre each have a switch. It starts on Oracle. Flip one channel to MongoDB, and flip it back. | Every channel keeps the same code and the same JDBC driver. The 10–20 legacy apps still read the nightly batch file over FTP. There is no outbox yet. |
+| **2 · Move read paths when ready** | The channels read the ODL. A reporting-style app, such as the billing report, moves from the FTP file to a read-only SQL query through the MongoDB SQL Interface (Enterprise Advanced, JDBC, MongoSQL SQL-92, schema from the SQL Schema Builder), when that app is ready. | The other legacy apps stay on the nightly file. The lifted app does not change. Oracle stays the system of record. |
+| **3 · Y-loading** | Channels write to MongoDB first. An outbox syncs those writes back to Oracle. Legacy modules retire one at a time. The next one calls the versioned Customer 360 API, `GET /api/v1/customers/{id}`, with the key `odl-demo`. A call with no key gets 401. | Oracle stays the system of record. RAC and Data Guard still exist. The pain is cost, complexity, and time to scale. |
 
 Everything runs in Docker Compose: Oracle AI Database 26ai Free (`container-registry.oracle.com/database/free:latest`, Release 23.26.4.0.0), Kafka (KRaft), Kafka Connect (Debezium + MongoDB connector), a 3-node MongoDB 8.3 Enterprise replica set (a fourth, read-only, non-voting node is added live) with community `mongot` for Search, and a small Node.js ODL service with a web UI. The SQL Interface billing read needs that Enterprise server, the SQL Schema Builder, and the MongoDB JDBC driver.
 
@@ -25,15 +25,17 @@ Name search is MongoDB Search on that `mongot`, with the `lucene.thai` analyzer.
 The replica set has three voting members, mongo1, mongo2, and mongo3. mongo4, when the presenter adds it, is **read-only, no vote** (`votes: 0`, `priority: 0`). It adds read capacity and cannot be elected.
 
 ```
-Phase 1  lift and shift. Oracle is the only database.
-  MyTelco and the call centre  --Oracle/JDBC-->  Oracle 26ai
+Phase 1  lift and shift, ODL alongside. Reads stay on Oracle until a channel is flipped.
+  MyTelco and the call centre  --Oracle/JDBC, same driver-->  Oracle 26ai
+  Oracle --LogMiner--> Debezium --> Kafka --> telco_raw --> projector --> customer360
+  customer360 is filled. Nothing reads it until a switch moves.
   Oracle export --> FTP nightly file --> 10-20 legacy apps
 
-Phase 2  read-only ODL. The migrated app is unchanged.
-  Oracle --LogMiner--> Debezium --> Kafka --> telco_raw --> projector --> customer360
+Phase 2  move read paths when a channel is ready.
   MyTelco, call centre, Thai search  -->  customer360
   billing report  --SQL Interface (Enterprise Advanced, JDBC, read-only)-->  customer360
   the other legacy apps stay on the FTP nightly file
+  the lifted app is unchanged
   mongo1 mongo2 mongo3 vote.  mongo4 is read-only, no vote.
 
 Phase 3  Y-loading. Oracle stays the system of record.
@@ -41,9 +43,10 @@ Phase 3  Y-loading. Oracle stays the system of record.
   outbox --> sync-back MERGE --> Oracle
   legacy case tool  --GET /api/v1/customers/{id}  key odl-demo-->  ODL API :3000
   the SQL Interface read and the FTP file remain for apps that have not moved
+  legacy modules retire one at a time
 ```
 
-The machinery behind phases 2 and 3:
+The machinery behind phase 2 and phase 3:
 
 ```
  ┌────────────┐  LogMiner  ┌──────────┐  telco.CPDB.* ┌──────────────┐   1:1 rows   ┌────────────┐ change   ┌─────────────┐
@@ -128,11 +131,17 @@ The click-by-click script is `docs/demo-script.md`. The room watches อัง's
 
 **3 · The three phases.** Open **Architecture**. Keys 1, 2, 3, and 0 (Live).
 
-Phase 1: her tap is the Oracle join, and the spike heats that same database. The legacy billing report reads last night's file from FTP. On the measured run that join was **132 ms** while Oracle was at **96.5% CPU**.
+Phase 1: the lifted app and every channel keep reading Oracle, same code, same JDBC driver. CDC fills the ODL beside them, and nothing reads it until a switch moves. MyTelco and the call centre each have a switch. It starts on Oracle. Flip one channel to MongoDB, then flip it back. The legacy billing report stays on last night's file. Oracle CPU on the diagram and on Peak night is a share of the cores the container may use. 100 is all of them. This container has no CPU cap, so that is every core on the machine.
 
-Phase 2: CDC feeds MongoDB. The new channels read it. The migrated app is unchanged. The billing report runs `SELECT name, accountId, accountNo, status FROM customer360 WHERE accountId = 'CA00000020'` through the MongoDB SQL Interface and finds **อัง นาคินทร์**. On that run the query took **328 ms**, most of it starting a JVM, and the data age was about **5 minutes**, which is the last CDC batch. The other legacy apps stay on the file. Her phone read on the ODL was **10 ms**. MongoDB supports this SQL Interface for Tableau and Power BI. Treat it as the path for reporting-style legacy apps, when that app is ready. The old BI Connector reached end of life in September 2026. This demo does not use it.
+**Oracle maintenance window**, in phase 1. With the switch on Oracle, MyTelco shows it cannot reach the database. Flip MyTelco to MongoDB. Home, the bill, the balance, the lines, the call centre, and Thai search stay up. A purchase pauses, because this phase has no outbox yet. Flip the switch back. The caption says that at a real cutover, CDC is re-pointed to the new 26ai.
 
-Phase 3: Y-loading. The outbox syncs writes back to Oracle. The legacy case tool calls `GET /api/v1/customers/CA00000020` with the key `odl-demo`. A call with no key gets 401. The election among the three voters took **4.1 s**. Lost stayed **0**. The fourth member is read-only, with no vote. RAC could absorb the spike too. It would not be ready by Friday.
+**CDC impact on Oracle**, on Peak night. The button measures the same load twice: CDC running, then CDC paused. It records Oracle CPU on the new scale, redo generated per minute, and the lifted app's query latency. The card shows both readings and the difference. The proof of value has to put those next to limits the customer sets. The card does not project.
+
+**Oracle capacity freed** stays on the same panel. It is a different question: Oracle CPU with the spike on Oracle, minus Oracle CPU with the spike on the ODL, on the same 0–100 scale. It is not a repeat of the CDC card.
+
+Phase 2: the channels read the ODL. The billing report runs `SELECT name, accountId, accountNo, status FROM customer360 WHERE accountId = 'CA00000020'` through the MongoDB SQL Interface. The other legacy apps stay on the file. The lifted app does not change. MongoDB supports this SQL Interface for Tableau and Power BI. Treat it as the path for a reporting-style app, when that app is ready. The old BI Connector reached end of life in September 2026. This demo does not use it.
+
+Phase 3: Y-loading. The outbox syncs writes back to Oracle. Legacy modules retire one at a time. The legacy case tool calls `GET /api/v1/customers/CA00000020` with the key `odl-demo`. A call with no key gets 401. The fourth member is read-only, with no vote. AMP, below, is this write path only.
 
 **4 · Kill primary.** The election timer is on the right. Her phone keeps the last screen, with at most a brief retry, and no error page. Restore the node when the room has seen the new primary.
 
@@ -142,9 +151,11 @@ Phase 3: Y-loading. The outbox syncs writes back to Oracle. The legacy case tool
 
 **7 · Add a node.** On peak night, add a fourth MongoDB node as a read-only member with no vote (`votes: 0`, `priority: 0`). The voters stay three, an odd number, so the node adds read capacity and an election cannot choose it. Say that this is not sharding. She claims the promo again and is still fast.
 
-**8 · The path from here.** Read offload, writes through the ODL, retire one legacy module at a time. A second region is Data Guard or GoldenGate on one side and another replica set or Atlas global clusters on the other. This laptop is one region. The slide outline that matches this screen is `docs/closing-outline.md`.
+**8 · The path from here.** Phase 1 fills the ODL and leaves the reads on Oracle. Phase 2 moves a read path when that channel is ready. Phase 3 writes through the ODL, then retires one legacy module at a time. A second region is Data Guard or GoldenGate on one side and another replica set or Atlas global clusters on the other. This laptop is one region. The slide outline that matches this screen is `docs/closing-outline.md`.
 
-The Create Account form, the legacy error contract (`422 EB0048`, `422 EB0698`, `EX0023`, `400 EX5007`), and the Oracle status update are still on the right, for an architect who wants the write path up close. They are not the story the room came to see. Timings are real and measured on a laptop with synthetic data. The difference that holds at scale is the shape of the work. Use a customer POC for production numbers.
+A four-week proof of value, if the room wants a next step. Weeks 1–2: CDC on the CPDB tables into `customer360` in staging, with no reads switched. Week 3: replay a promo-night read load and measure CDC's impact on Oracle, plus read latency from Oracle and from the ODL. Week 4: flip one read path, the call centre or one billing report on the SQL Interface, rehearse a maintenance window, then flip it back. The decision gate uses limits agreed with the customer up front. This page does not invent them.
+
+The Create Account form, the legacy error contract (`422 EB0048`, `422 EB0698`, `EX0023`, `400 EX5007`), and the Oracle status update are still on the right, for an architect who wants the phase 3 write path up close. They are not the story the room came to see. Timings are real and measured on a laptop with synthetic data. The difference that holds at scale is the shape of the work.
 
 ---
 
@@ -152,7 +163,7 @@ The Create Account form, the legacy error contract (`422 EB0048`, `422 EB0698`, 
 
 * **Endpoint and contract**: route, `{accountNo, accountId}` response, `{message, errorDetails:[{id, statement}]}` errors, 400/422 split, account-number format, and status-by-activity (*Prospect* → `Prospect`). All of these follow the AMP comparison report for Create Customer Account v3.
 * **Scope is deliberately small**: the demo implements a subset of the ~175-field request and of the validation rules. It writes the CustomerProfileDB address, account and account–address link, which matches what the AMP-generated version writes today. The error codes come from the report. The statement texts are demo wording, because the real error-message catalogue was not available.
-* **Plugging in the AMP-generated service**: The AMP-modernised service (NestJS + MongoDB) already writes account / address collections to MongoDB. To run it in this topology instead of `src/api.js`, give it the outbox write (one `insertOne` in the same transaction as its CustomerProfileDB writes, with the payload `{rows: {CP_ADDRESS:[…], CP_ACCOUNT:[…], CP_ACCNT_ADDR:[…]}}`). `syncback.js` then handles the rest unchanged.
+* **Plugging in the AMP-generated service**: AMP is the phase 3 write path, not the read path. The AMP-modernised service (NestJS + MongoDB) already writes account / address collections to MongoDB. To run it in this topology instead of `src/api.js`, give it the outbox write (one `insertOne` in the same transaction as its CustomerProfileDB writes, with the payload `{rows: {CP_ADDRESS:[…], CP_ACCOUNT:[…], CP_ACCNT_ADDR:[…]}}`). `syncback.js` then handles the rest unchanged.
 
 ---
 
