@@ -25,7 +25,7 @@ import { createFileStore, ftpGet, ftpPut, startFtp } from "./ftpd.js";
 import { queryBillingSql } from "./sqlbill.js";
 import { catalogSearchPipeline } from "./care.js";
 import { composePurchase } from "./purchase.js";
-import { applyPhase, buildArchitecture, normalizePhase, withMemberConfig } from "./architecture.js";
+import { applyPhase, buildArchitecture, normalizePhase, purchasePauses, readsOracle, withMemberConfig } from "./architecture.js";
 
 const uri = process.env.MONGODB_URI
   || "mongodb://admin:admin@127.0.0.1:27017/?directConnection=true&authSource=admin";
@@ -108,8 +108,30 @@ async function oracleCare(accountId) {
   return { source: "oracle", via: "jdbc", ms: Date.now() - started, care: selfCareView(doc) };
 }
 
+function unreachable() {
+  const error = new Error("Can't reach the database");
+  error.status = 503;
+  error.code = "unreachable";
+  return error;
+}
+
+async function liftOracleOpen() {
+  if (!readsOracle(demoPhase)) return;
+  const status = await drills.statusView();
+  const phase = status.oracle?.phase;
+  if (phase === "down" || phase === "starting") throw unreachable();
+}
+
 async function careForPhase(accountId) {
-  if (demoPhase === "1") return oracleCare(accountId);
+  if (readsOracle(demoPhase)) {
+    await liftOracleOpen();
+    try {
+      return await oracleCare(accountId);
+    } catch (error) {
+      if (error?.code === "unreachable") throw error;
+      throw unreachable();
+    }
+  }
   return careFor(accountId);
 }
 
@@ -152,6 +174,21 @@ function summary(doc) {
 
 async function searchCustomers(q) {
   const query = String(q || "").trim();
+  if (readsOracle(demoPhase)) {
+    await liftOracleOpen();
+    const care = await oracleCare(PERSONA_ID);
+    const name = care?.care?.name || "";
+    const customers = query && name.includes(query)
+      ? [{
+        accountId: care.care.accountId,
+        accountNo: care.care.accountNo,
+        name,
+        nationalId: care.care.nationalId,
+        mobiles: [],
+      }]
+      : [];
+    return { source: "oracle", customers };
+  }
   if (query) noteActivity("search");
   const docs = await customer360.aggregate(nameSearchPipeline(query)).toArray();
   let customers = docs.map(summary);
@@ -165,6 +202,17 @@ async function searchCustomers(q) {
 }
 
 async function createPurchase(body) {
+  if (readsOracle(demoPhase)) {
+    await liftOracleOpen();
+    const error = new RequestError(409, "EX5007", "Lift-only does not take this purchase. The outbox arrives in phase 2.");
+    error.code = "later";
+    throw error;
+  }
+  if (purchasePauses(demoPhase)) {
+    const error = new RequestError(409, "EX5007", "Purchases pause. Phase 1 has no outbox yet.");
+    error.code = "paused";
+    throw error;
+  }
   const accountId = body.accountId;
   if (!accountId) throw new RequestError(400, "EX5007", "accountId is required");
   const doc = await customer360.findOne({ _id: accountId });
@@ -202,8 +250,15 @@ async function createPurchase(body) {
 }
 
 async function claimPromo(accountId) {
-  if (demoPhase === "1") {
-    const care = await oracleCare(accountId);
+  if (readsOracle(demoPhase)) {
+    await liftOracleOpen();
+    let care;
+    try {
+      care = await oracleCare(accountId);
+    } catch (error) {
+      if (error instanceof RequestError) throw error;
+      throw unreachable();
+    }
     if (!care) throw new RequestError(404, "EX5007", "Customer was not found");
     return {
       source: "oracle",
@@ -232,6 +287,7 @@ async function claimPromo(accountId) {
 }
 
 async function searchCatalog(q) {
+  if (readsOracle(demoPhase)) await liftOracleOpen();
   const query = String(q || "").trim();
   if (!query) return { source: "search", results: [] };
   noteActivity("search");
@@ -587,7 +643,7 @@ function fileReport(stored) {
 }
 
 async function billingReport(phase = demoPhase) {
-  if (String(phase) === "1") {
+  if (readsOracle(phase)) {
     if (!ftpStore.read(BILLING_FILE)) await exportBilling("last-night");
     const stored = parseBillingCsv(await ftpGet(ftpOptions(), BILLING_FILE));
     legacyState.ftp = stored;
@@ -924,8 +980,12 @@ const server = createServer(async (req, res) => {
     }
     send(res, 404, { message: "Not found" });
   } catch (error) {
+    if (error?.status === 503 && error.code === "unreachable") {
+      send(res, 503, { code: "unreachable", message: "Can't reach the database" });
+      return;
+    }
     if (error?.status === 409) {
-      send(res, 409, { message: error.message });
+      send(res, 409, { code: error.code || "conflict", message: error.message });
       return;
     }
     if (error instanceof RequestError || error?.body?.errorDetails) {

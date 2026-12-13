@@ -482,6 +482,7 @@ td.dup { color: var(--dup); }
   text-align: center;
 }
 .retry[hidden] { display: none; }
+.device-screen.is-unreachable .app-body { opacity: 0.38; }
 .app-body {
   flex: 1;
   overflow: auto;

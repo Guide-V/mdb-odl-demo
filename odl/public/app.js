@@ -501,6 +501,13 @@ function paintLoad(body) {
   $("node-reads").textContent = nodeText
     ? `${body.spread || latest.spread ? "Reads spread across secondaries" : "Reads pinned to one secondary"}: ${nodeText}`
     : "";
+  const capacity = body.capacity || {};
+  const capacityBody = $("capacity-body");
+  if (capacityBody) {
+    capacityBody.textContent = capacity.ready
+      ? `Spike on Oracle: ${capacity.onOracle}% CPU. Spike on the ODL: ${capacity.onOdl}% CPU. Difference on this run: ${capacity.points} percentage points.`
+      : "Oracle capacity freed appears after the spike has run on Oracle and on the ODL. Both numbers are measured here. Nothing is projected.";
+  }
   drawChart(body.samples || []);
 }
 
@@ -585,10 +592,15 @@ function paintDrill(body) {
     ? ""
     : `Customer 360 reads during the election: ${mongo.readsOk || 0} served, ${mongo.readsFailed || 0} failed.`;
   const oracle = drillUi.oracle;
+  const shown = document.querySelector("[data-phase][aria-pressed='true']")?.dataset.phase || "live";
   const oracleLabel = {
     up: "Oracle is up.",
-    down: "Oracle is down. Customer 360 is still answered from the ODL.",
-    starting: "Oracle is opening. Orders stay queued until it accepts SQL.",
+    down: shown === "lift"
+      ? "Oracle is down. The app cannot reach the database."
+      : shown === "1"
+        ? "Maintenance window. Reads stay on MongoDB. Purchases pause. At a real cutover, CDC is re-pointed to the new 26ai."
+        : "Oracle is down. Customer 360 is still answered from the ODL. Waiting writes are in the outbox.",
+    starting: "Oracle is opening.",
     unknown: "Checking Oracle.",
   };
   $("oracle-state").textContent = oracleLabel[oracle.phase] || oracle.phase;
@@ -622,6 +634,15 @@ async function postDrill(path) {
 $("btn-kill-primary").addEventListener("click", () => postDrill("/api/drills/kill-primary"));
 $("btn-restore-mongo").addEventListener("click", () => postDrill("/api/drills/restore-mongo"));
 $("btn-kill-oracle").addEventListener("click", () => postDrill("/api/drills/kill-oracle"));
+$("btn-maintenance").addEventListener("click", () => {
+  const shown = document.querySelector("[data-phase][aria-pressed='true']")?.dataset.phase || "live";
+  $("maintenance-note").textContent = shown === "lift"
+    ? "Lift-only. Oracle is the database the app is calling. When it is down, MyTelco cannot reach it."
+    : shown === "1"
+      ? "Maintenance window. MyTelco, the call centre, and Thai search keep reading MongoDB. Purchases pause: there is no outbox yet. At a real cutover, CDC is re-pointed to the new 26ai."
+      : "Phase 2 keeps the write. The outbox holds it until Oracle is back. Lost stays at zero.";
+  postDrill("/api/drills/kill-oracle");
+});
 $("btn-restore-oracle").addEventListener("click", () => postDrill("/api/drills/restore-oracle"));
 
 setInterval(() => {
@@ -752,10 +773,19 @@ function renderAgentResults(customers) {
 }
 
 async function agentSearch(query) {
-  const result = await getJson(`/api/agent/search?q=${encodeURIComponent(query)}`);
+  let result;
+  try {
+    result = await getJson(`/api/agent/search?q=${encodeURIComponent(query)}`);
+  } catch (error) {
+    $("agent-source").textContent = error.message;
+    renderAgentResults([]);
+    return;
+  }
   $("agent-source").textContent = result.source === "search"
     ? "MongoDB Search · lucene.thai"
-    : result.source;
+    : result.source === "oracle"
+      ? "Oracle · the lifted app's lookup"
+      : result.source;
   agent.collapsed = false;
   renderAgentResults(result.customers || []);
 }

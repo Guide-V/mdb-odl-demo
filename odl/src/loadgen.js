@@ -9,6 +9,7 @@ import oracledb from "oracledb";
 import { mongoClient } from "./mongo.js";
 import { legacyJoinSql, oracleConnectString } from "./legacysql.js";
 import { ODL_DB } from "./tables.js";
+import { capacityFreed } from "./capacity.js";
 import { cpuPercent, percentile, randomCustomerId } from "./metrics.js";
 
 const port = Number(process.env.LOAD_PORT || 3001);
@@ -30,6 +31,8 @@ const state = {
   odlErrors: 0,
   samples: [],
   lastCpu: null,
+  cpuOnOracle: null,
+  cpuOnOdl: null,
 };
 
 function log(message) {
@@ -83,7 +86,14 @@ function dockerStats(name) {
   });
 }
 
+function rememberCpu() {
+  if (!state.running || !Number.isFinite(state.lastCpu)) return;
+  if (state.target === "oracle") state.cpuOnOracle = state.lastCpu;
+  if (state.target === "odl") state.cpuOnOdl = state.lastCpu;
+}
+
 function snapshot() {
+  rememberCpu();
   const point = {
     t: Date.now(),
     target: state.target,
@@ -121,6 +131,7 @@ function statsBody() {
     concurrency,
     latest,
     samples: state.samples,
+    capacity: capacityFreed(state.cpuOnOracle, state.cpuOnOdl),
   };
 }
 

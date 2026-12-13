@@ -4,7 +4,7 @@ import {
   NODES, SAMPLE_TEXT, VIEWPORTS, gap, intersects, scaled, sceneBoxes, textFits,
 } from "../public/diagram-layout.js";
 
-const PHASES = ["live", "1", "2", "3"];
+const PHASES = ["live", "lift", "1", "2"];
 
 function contains(outer, inner) {
   return inner.x >= outer.x - 0.5 && inner.y >= outer.y - 0.5
@@ -52,7 +52,7 @@ test("titles and subtitles stay inside their boxes", () => {
 });
 
 test("the longest edge labels stay inside the drawing", () => {
-  const boxes = sceneBoxes("3", { hasMongo4: true });
+  const boxes = sceneBoxes("2", { hasMongo4: true });
   for (const box of boxes) {
     assert.ok(box.x >= 0 && box.y >= 0, box.id);
     assert.ok(box.x + box.w <= 1200, `${box.id} runs past the right edge`);

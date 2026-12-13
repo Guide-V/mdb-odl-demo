@@ -1,5 +1,5 @@
-// The two stand-in legacy apps. Phase 1 reads the FTP file. From phase 2 the
-// billing report uses the SQL Interface. Phase 3's case tool calls the API.
+// The two stand-in legacy apps. Lift-only reads the FTP file. From phase 1 the
+// billing report uses the SQL Interface. Phase 2's case tool calls the API.
 
 const LEGACY_PERSONA = "CA00000020";
 
@@ -28,8 +28,8 @@ async function refreshLegacy() {
     // The next poll tries again.
   }
   const phase = currentPhase();
-  if (phase !== "3" && phase !== "live") {
-    legacyText("legacy-case-via", "The versioned Customer 360 API arrives in phase 3.");
+  if (phase !== "2" && phase !== "live") {
+    legacyText("legacy-case-via", "The versioned Customer 360 API arrives in phase 2.");
     legacyText("legacy-case-body", "");
     return;
   }

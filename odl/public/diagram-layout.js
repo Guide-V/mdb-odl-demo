@@ -8,7 +8,7 @@ export const NODES = {
   agent: { x: 16, y: 106, w: 200, h: 72, title: "Call centre", sub: "Same Customer 360" },
   sql: { x: 16, y: 196, w: 280, h: 78, title: "SQL Interface", sub: "Enterprise Advanced · read-only" },
   migrated: { x: 16, y: 292, w: 200, h: 68, title: "Migrated app", sub: "JDBC, unchanged" },
-  api: { x: 360, y: 20, w: 210, h: 104, title: "ODL service", sub: "Reads and the outbox" },
+  api: { x: 360, y: 20, w: 210, h: 104, title: "ODL service", sub: "Customer 360" },
   batch: { x: 16, y: 430, w: 180, h: 64, title: "Batch export", sub: "Oracle job" },
   ftp: { x: 212, y: 430, w: 156, h: 64, title: "FTP", sub: "Nightly file" },
   legacy: { x: 384, y: 422, w: 280, h: 80, title: "10–20 legacy apps", sub: "Billing report and the rest" },
@@ -42,19 +42,19 @@ export const LABELS = {
 };
 
 const VISIBLE = {
-  1: {
+  lift: {
     phone: true, agent: true, oracle: true, api: false, mongo: false, mongot: false,
     migrated: false, sql: false, batch: true, ftp: true, legacy: true,
     phoneLabel: false, agentLabel: false, directLabel: true, cdcLabel: false,
     writeLabel: false, electionLabel: false, lostLabel: false,
   },
-  2: {
+  1: {
     phone: true, agent: true, oracle: true, api: true, mongo: true, mongot: true,
     migrated: true, sql: true, batch: true, ftp: true, legacy: true,
     phoneLabel: true, agentLabel: true, directLabel: false, cdcLabel: true,
     writeLabel: false, electionLabel: true, lostLabel: false,
   },
-  3: {
+  2: {
     phone: true, agent: true, oracle: true, api: true, mongo: true, mongot: true,
     migrated: false, sql: true, batch: true, ftp: true, legacy: true,
     phoneLabel: true, agentLabel: true, directLabel: false, cdcLabel: true,
@@ -63,8 +63,8 @@ const VISIBLE = {
 };
 
 export function visibilityFor(phase) {
-  const key = phase === "live" ? "3" : String(phase);
-  return VISIBLE[key] || VISIBLE["3"];
+  const key = phase === "live" ? "2" : String(phase);
+  return VISIBLE[key] || VISIBLE["2"];
 }
 
 export const SAMPLE_TEXT = {

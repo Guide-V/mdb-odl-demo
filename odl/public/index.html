@@ -61,12 +61,12 @@
         <header>
           <h2>How her tap moves</h2>
           <div class="phase-switch" role="group" aria-label="Architecture phase">
+            <button type="button" data-phase="lift">Lift-only</button>
+            <button type="button" data-phase="1">Phase 1 · Lift + read-only ODL</button>
+            <button type="button" data-phase="2">Phase 2 · Y-loading</button>
             <button type="button" data-phase="live" aria-pressed="true">Live</button>
-            <button type="button" data-phase="1">1 Lift and shift</button>
-            <button type="button" data-phase="2">2 Read-only ODL</button>
-            <button type="button" data-phase="3">3 Y-loading</button>
           </div>
-          <p class="hint" id="arch-caption">Live. This laptop is running phase 3.</p>
+          <p class="hint" id="arch-caption">Live. This laptop is running phase 2.</p>
         </header>
         <div id="arch-mount"></div>
         <div class="legacy-row">
@@ -77,7 +77,7 @@
           </article>
           <article class="legacy-card" id="legacy-case">
             <h3>Legacy case tool</h3>
-            <p class="hint" id="legacy-case-via">The versioned Customer 360 API arrives in phase 3.</p>
+            <p class="hint" id="legacy-case-via">The versioned Customer 360 API arrives in phase 2.</p>
             <p id="legacy-case-body"></p>
           </article>
         </div>
@@ -310,6 +310,10 @@
         <p class="legend"><i class="swatch cpu"></i> Oracle CPU, one core is 100 <i class="swatch ops"></i> Reads per second on the side serving the spike</p>
         <p id="scale-note" class="hint">Adding a node adds a read-only member with no vote. The voters stay mongo1, mongo2, and mongo3, an odd number, so the new node adds read capacity and cannot be elected. It does not split the data. Sharding, which does, is the Atlas story.</p>
         <p id="node-reads" class="odl-status"></p>
+        <article class="legacy-card" id="capacity-card">
+          <h3>Oracle capacity freed</h3>
+          <p id="capacity-body" class="hint">Oracle capacity freed appears after the spike has run on Oracle and on the ODL. Both numbers are measured here. Nothing is projected.</p>
+        </article>
       </article>
     </section>
 
@@ -356,8 +360,10 @@
           </header>
           <div class="peak-actions">
             <button type="button" id="btn-kill-oracle">Kill Oracle</button>
+            <button type="button" id="btn-maintenance">Oracle maintenance window</button>
             <button type="button" id="btn-restore-oracle" class="ghost">Restore Oracle</button>
           </div>
+          <p id="maintenance-note" class="hint"></p>
           <p id="oracle-state" class="odl-status">Oracle is up.</p>
           <p id="oracle-reads" class="hint"></p>
           <p id="drill-customer" class="odl-status"></p>

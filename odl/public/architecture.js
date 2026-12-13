@@ -199,8 +199,8 @@ function paint(view) {
   setFlow("directAgent", show.direct && direct.flowing);
   setFlow("migratedWrite", false);
   setFlow("exportFile", show.ftpPath && view.edges.export?.flowing);
-  setFlow("ftpHop", show.ftpPath && view.edges.export?.flowing && view.topology === "1");
-  setFlow("legacyHop", show.ftpPath && view.edges.export?.flowing && view.topology === "1");
+  setFlow("ftpHop", show.ftpPath && view.edges.export?.flowing && view.topology === "lift");
+  setFlow("legacyHop", show.ftpPath && view.edges.export?.flowing && view.topology === "lift");
   setFlow("sqlHop", show.sqlPath && view.edges.sql?.flowing);
   setFlow("dataApiHop", show.dataApi && view.edges.dataApi?.flowing);
   for (const [name, on] of [
@@ -275,10 +275,14 @@ function paint(view) {
   lost.classList.toggle("bad", view.orders.lost !== 0);
 
   let status = "";
-  if (view.oracle.hot && view.topology === "1") status = "Her tap is the Oracle join. The spike is on that same database.";
+  if (view.topology === "lift" && (view.oracle.phase === "down" || view.oracle.phase === "starting")) {
+    status = "Oracle is down. MyTelco cannot reach the database.";
+  } else if (view.topology === "1" && (view.oracle.phase === "down" || view.oracle.phase === "starting")) {
+    status = "Maintenance window. MyTelco, the call centre, and Thai search keep reading MongoDB. Purchases pause: there is no outbox yet. At a real cutover, CDC is re-pointed to the new 26ai.";
+  } else if (view.oracle.hot && view.topology === "lift") status = "Her tap is the Oracle join. The spike is on that same database.";
   else if (view.oracle.hot) status = "Oracle is serving the spike. Her read is on the path this phase draws.";
   else if (show.writeback && view.oracle.phase === "down") status = "Oracle is down. Waiting writes are in the outbox, not lost.";
-  else if (!view.load.enabled && view.topology === "3") status = "Lite mode leaves the spike off. The phone and the outbox still run.";
+  else if (!view.load.enabled && view.topology === "2") status = "Lite mode leaves the spike off. The phone and the outbox still run.";
   const caption = document.getElementById("arch-caption");
   if (caption) caption.textContent = [view.caption, status].filter(Boolean).join(" ");
   for (const button of document.querySelectorAll("[data-phase]")) {
@@ -319,7 +323,7 @@ document.querySelectorAll("[data-phase]").forEach((button) => {
 document.addEventListener("keydown", (event) => {
   const tag = document.activeElement?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-  const phase = { 1: "1", 2: "2", 3: "3", 0: "live" }[event.key];
+  const phase = { 1: "lift", 2: "1", 3: "2", 0: "live" }[event.key];
   if (!phase) return;
   event.preventDefault();
   setPhase(phase);

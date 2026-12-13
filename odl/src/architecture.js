@@ -164,45 +164,58 @@ export function buildArchitecture({
 }
 
 export const PHASE_CAPTIONS = {
-  live: "Live. This laptop is running phase 3: channels read and write MongoDB, the outbox keeps Oracle current, and a legacy app calls the Customer 360 API.",
-  1: "Phase 1, lift and shift. JDBC only. The 10–20 legacy apps still read last night's file from FTP. The risk is that every channel still waits on Oracle.",
-  2: "Phase 2, read-only ODL. CDC feeds MongoDB. The billing report reads it through the SQL Interface. The other legacy apps stay on FTP. No code change to the migrated app.",
-  3: "Phase 3, Y-loading. Channels also write to MongoDB. A second legacy app calls the versioned Customer 360 API. The outbox keeps Oracle, the system of record, in sync.",
+  live: "Live. This laptop is running phase 2: channels read and write MongoDB, the outbox keeps Oracle current, and a legacy app calls the Customer 360 API.",
+  lift: "Lift-only. The lifted app is on Oracle 26ai, and Oracle is the only database. At peak the box is hot. The 10–20 legacy apps still read last night's file from FTP. RAC and Data Guard can absorb this. They take cost, complexity, and time.",
+  1: "Phase 1, lift plus a read-only ODL. CDC runs beside the lifted app, and that app does not change. The billing report uses the SQL Interface. This track is parallel: if it slips, the 26ai go-live does not move. MyTelco reads switch over with a feature flag. This picture is that flag.",
+  2: "Phase 2, Y-loading. Channels write to MongoDB. The outbox keeps Oracle, the system of record, in sync. A legacy app calls the Customer 360 API. Legacy modules retire one at a time.",
 };
 
 export function normalizePhase(phase) {
   const key = String(phase || "live");
-  return key === "1" || key === "2" || key === "3" || key === "live" ? key : "live";
+  return key === "lift" || key === "1" || key === "2" || key === "live" ? key : "live";
+}
+
+// Lift-only is the Oracle-only picture. Phase 1 reads MongoDB and does not write.
+// Phase 2, and Live, are the Y-loading picture this laptop is running.
+export function readsOracle(phase) {
+  return normalizePhase(phase) === "lift";
+}
+
+export function purchasePauses(phase) {
+  return normalizePhase(phase) === "1";
 }
 
 // Hides the boxes and arrows that do not exist in that phase.
 // Live numbers stay on the payload; the picture only shows the ones this phase owns.
 export function applyPhase(view, phase = "live") {
   const key = normalizePhase(phase);
-  const topology = key === "live" ? "3" : key;
+  const topology = key === "live" ? "2" : key;
+  const lift = topology === "lift";
+  const reads = topology === "1" || topology === "2";
+  const writes = topology === "2";
   const visible = {
     phone: true,
     agent: true,
     oracle: true,
-    api: topology !== "1",
-    mongo: topology !== "1",
-    mongot: topology !== "1",
-    migrated: topology === "2",
-    direct: topology === "1",
-    phoneRead: topology !== "1",
-    agentRead: topology !== "1",
-    read: topology !== "1",
-    search: topology !== "1",
-    cdc: topology !== "1",
-    writeback: topology === "3",
-    migratedWrite: topology === "2",
+    api: reads,
+    mongo: reads,
+    mongot: reads,
+    migrated: topology === "1",
+    direct: lift,
+    phoneRead: reads,
+    agentRead: reads,
+    read: reads,
+    search: reads,
+    cdc: reads,
+    writeback: writes,
+    migratedWrite: topology === "1",
     batch: true,
     ftp: true,
     legacyApps: true,
     ftpPath: true,
-    sqlNode: topology !== "1",
-    sqlPath: topology !== "1",
-    dataApi: topology === "3",
+    sqlNode: reads,
+    sqlPath: reads,
+    dataApi: writes,
   };
   const phone = view.edges?.phoneRead || { flowing: false, count: 0, ms: null };
   const agent = view.edges?.agentRead || { flowing: false, count: 0 };
@@ -215,9 +228,9 @@ export function applyPhase(view, phase = "live") {
     edges: {
       ...view.edges,
       direct: {
-        flowing: topology === "1" && (phone.flowing || agent.flowing),
-        ms: topology === "1" ? phone.ms : null,
-        count: topology === "1" ? (phone.count || 0) + (agent.count || 0) : 0,
+        flowing: lift && (phone.flowing || agent.flowing),
+        ms: lift ? phone.ms : null,
+        count: lift ? (phone.count || 0) + (agent.count || 0) : 0,
       },
     },
   };
