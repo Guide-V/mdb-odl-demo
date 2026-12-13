@@ -3,23 +3,23 @@ import test from "node:test";
 import { buildCustomer360 } from "../src/model.js";
 import {
   billDueDate, catalogSearchPipeline, CATALOG_SEARCH_ANALYZER, CATALOG_SEARCH_INDEX,
-  catalogSearchIndex, presentOrder, promoOffer, selfCareView,
+  catalogSearchIndex, legacyCustomer, presentOrder, promoOffer, selfCareView,
 } from "../src/care.js";
 
 const doc = buildCustomer360({
   accounts: [
     {
       ROW_ID: "CA1", ACCOUNT_NUM: "42100000000001", ACCOUNT_TYPE: "Customer",
-      PARENT_ROW_ID: null, ROOT_ROW_ID: "CA1", NAME: "สุภา นาคินทร์",
+      PARENT_ROW_ID: null, ROOT_ROW_ID: "CA1", NAME: "อัง นาคินทร์",
       NATIONAL_ID: "1100400000013", STATUS_CD: "Active",
     },
     {
       ROW_ID: "BA1", ACCOUNT_NUM: "42100010000001", ACCOUNT_TYPE: "Billing",
-      PARENT_ROW_ID: "CA1", ROOT_ROW_ID: "CA1", NAME: "สุภา นาคินทร์", STATUS_CD: "Active",
+      PARENT_ROW_ID: "CA1", ROOT_ROW_ID: "CA1", NAME: "อัง นาคินทร์", STATUS_CD: "Active",
     },
     {
       ROW_ID: "SA1", ACCOUNT_NUM: "42100030000001", ACCOUNT_TYPE: "Service",
-      PARENT_ROW_ID: "BA1", ROOT_ROW_ID: "CA1", NAME: "สุภา นาคินทร์", STATUS_CD: "Active",
+      PARENT_ROW_ID: "BA1", ROOT_ROW_ID: "CA1", NAME: "อัง นาคินทร์", STATUS_CD: "Active",
     },
   ],
   addresses: [],
@@ -34,10 +34,32 @@ const doc = buildCustomer360({
   ],
 })[0];
 
+test("a Phase 1 Oracle join becomes the same phone view", () => {
+  const doc = legacyCustomer([
+    {
+      CA_ID: "CA00000020", CA_NUM: "42100000000020", CA_NAME: "อัง นาคินทร์", NATIONAL_ID: "1",
+      BA_ID: "BA1", BA_NUM: "42100010000020", BILL_CYCLE: "21", PAYMENT_METHOD: "Cash",
+      SA_ID: "SA1", SA_NUM: "42100030000020",
+      ASSET_ID: "AI1", MSISDN: "0600000201", ASSET_STATUS: "Active", PRODUCT_NAME: "5G Max",
+    },
+    {
+      CA_ID: "CA00000020", CA_NUM: "42100000000020", CA_NAME: "อัง นาคินทร์",
+      BA_ID: "BA1", BA_NUM: "42100010000020", BILL_CYCLE: "21", PAYMENT_METHOD: "Cash",
+      SA_ID: "SA1", SA_NUM: "42100030000020",
+      ASSET_ID: "AJ1", MSISDN: "0800000202", ASSET_STATUS: "Active", PRODUCT_NAME: "Family Share",
+    },
+  ]);
+  const home = selfCareView(doc, { now: new Date("2026-12-12T12:00:00Z") });
+  assert.equal(home.name, "อัง นาคินทร์");
+  assert.equal(home.plan.name, "5G Max");
+  assert.equal(home.lines.length, 2);
+  assert.equal(legacyCustomer([{ error: "down" }]), null);
+});
+
 test("the home screen is derived from the Customer 360 document", () => {
   const now = new Date("2026-12-12T12:00:00Z");
   const home = selfCareView(doc, { now });
-  assert.equal(home.name, "สุภา นาคินทร์");
+  assert.equal(home.name, "อัง นาคินทร์");
   assert.equal(home.plan.name, "5G Max");
   assert.equal(home.plan.priceThb, 699);
   assert.equal(home.plan.msisdn, "0810000021");

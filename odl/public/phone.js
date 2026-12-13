@@ -1,11 +1,11 @@
-// สุภา's self-care app. Every home read is her Customer 360 document.
+// อัง's self-care app. Every home read is her Customer 360 document.
 // Purchases go to the outbox. The screen never replaces itself with an error.
 
 const PERSONA = "CA00000020";
 
 const copy = {
   th: {
-    brand: "โคม",
+    brand: "MyTelco",
     tag: "ดูแลเบอร์ของคุณ",
     hello: (name) => `สวัสดี ${name.split(" ")[0] || ""}`,
     nav: { home: "หน้าแรก", bill: "บิล", addons: "เสริม", topup: "เติมเงิน", search: "ค้นหา" },
@@ -45,7 +45,7 @@ const copy = {
     minutes: "นาที",
   },
   en: {
-    brand: "Khom",
+    brand: "MyTelco",
     tag: "Your lines, in one place",
     hello: (name) => `Hello ${name.split(" ")[0] || ""}`,
     nav: { home: "Home", bill: "Bill", addons: "Add-ons", topup: "Top up", search: "Search" },
@@ -173,7 +173,7 @@ function chip(status) {
 
 function renderChrome() {
   const text = t();
-  const name = phone.home?.care?.name || "สุภา นาคินทร์";
+  const name = phone.home?.care?.name || "อัง นาคินทร์";
   screenRoot.querySelector("[data-hello]").textContent = text.hello(name);
   screenRoot.querySelector("[data-tag]").textContent = text.tag;
   screenRoot.querySelector("[data-brand]").textContent = text.brand;
@@ -412,15 +412,15 @@ function showScreen(name) {
 
 function shell() {
   screenRoot.replaceChildren();
-  const app = dom("div", null, "khom");
+  const app = dom("div", null, "mytelco");
   const bar = dom("div", null, "status-bar");
   bar.append(dom("span", "", "clock"));
   bar.lastChild.dataset.clock = "1";
   bar.append(dom("span", "", "island"));
   bar.append(dom("span", "5G", "sig"));
-  const head = dom("header", null, "khom-head");
-  const brand = dom("div", null, "khom-brand");
-  brand.append(dom("span", "โคม", "mark"));
+  const head = dom("header", null, "mytelco-head");
+  const brand = dom("div", null, "mytelco-brand");
+  brand.append(dom("span", "MyTelco", "mark"));
   brand.lastChild.dataset.brand = "1";
   const titles = dom("div");
   titles.append(dom("strong", "", "hello"));
@@ -473,9 +473,11 @@ async function refresh() {
   }, 700);
   let follow = false;
   try {
+    const started = performance.now();
     const response = await fetch(`/api/app/home?id=${PERSONA}`);
     if (!response.ok) throw new Error("home");
     const body = await response.json();
+    reportPhone(Math.max(1, Math.round(performance.now() - started)));
     if (gen !== refreshGen) {
       follow = true;
       return;
@@ -516,6 +518,15 @@ async function loadCatalog() {
   }
 }
 
+function reportPhone(ms) {
+  const body = JSON.stringify({ ms });
+  fetch("/api/app/seen", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  }).catch(() => {});
+}
+
 async function claimPromo() {
   const button = document.getElementById("phone-promo");
   if (button) button.disabled = true;
@@ -528,7 +539,9 @@ async function claimPromo() {
     });
     const body = await response.json();
     if (!response.ok) throw new Error(body.message || "promo");
-    phone.promo = { offer: body.offer, clientMs: Math.max(1, Math.round(performance.now() - started)), serverMs: body.ms };
+    const clientMs = Math.max(1, Math.round(performance.now() - started));
+    phone.promo = { offer: body.offer, clientMs, serverMs: body.ms };
+    reportPhone(clientMs);
     phone.retry = false;
   } catch {
     phone.retry = true;

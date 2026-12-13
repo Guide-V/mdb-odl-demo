@@ -1,8 +1,8 @@
 # Telco · Operational Data Layer demo (Oracle CustomerProfileDB + MongoDB)
 
-A laptop demo of how MongoDB runs **alongside** a telco's legacy Oracle CRM estate as an Operational Data Layer (ODL). The room watches one customer, **สุภา นาคินทร์**, use a self-care app while Oracle has a bad night. The phone is the left half of the screen. The right half is the machinery, titled "What's happening behind her phone".
+A laptop demo of how MongoDB runs **alongside** a telco's legacy Oracle CRM estate as an Operational Data Layer (ODL). The room watches one customer, **อัง นาคินทร์**, use a self-care app while Oracle has a bad night. The phone is the left half of the screen. The right half is the machinery, titled "What's happening behind her phone".
 
-The app is **โคม**, an invented brand. It is Thai by default, with an English toggle. Home, bill, add-ons, top-up, and plan search all read her Customer 360 document (plan search uses a small catalog collection and `lucene.thai`). A purchase commits to that document and the outbox together, then sync-back merges it into CustomerProfileDB. The call-centre tab looks her up with the same Thai search and shows the same document, live.
+The app is **MyTelco**, an invented brand. It is Thai by default, with an English toggle. Home, bill, add-ons, top-up, and plan search all read her Customer 360 document (plan search uses a small catalog collection and `lucene.thai`). A purchase commits to that document and the outbox together, then sync-back merges it into CustomerProfileDB. The call-centre tab looks her up with the same Thai search and shows the same document, live.
 
 Two stages sit behind that screen:
 
@@ -11,7 +11,7 @@ Two stages sit behind that screen:
 | **1 · Read-only ODL** | Every change in the legacy CustomerProfileDB tables streams through Debezium → Kafka → MongoDB and becomes one Customer 360 document. Call-centre lookups by mobile, national ID or account number are a single indexed read, side by side with the legacy 8-join Oracle query. | System of record, unchanged |
 | **2 · Read-write ODL** | The modernised **Create Customer Account v3** endpoint (legacy route and error contract, as converted by AMP) commits to MongoDB first. A transactional outbox writes the same rows back into Oracle CPDB. Debezium then captures them, which closes the loop. Writes keep working while Oracle is down. | Still updated, asynchronously |
 
-Everything runs in Docker Compose: Oracle AI Database 26ai Free (`container-registry.oracle.com/database/free:latest`, Release 23.26.4.0.0), Kafka (KRaft), Kafka Connect (Debezium + MongoDB connector), a 3-node MongoDB 8.3 community replica set (a fourth node is added live) with community `mongot` for Search, and a small Node.js ODL service with a web UI.
+Everything runs in Docker Compose: Oracle AI Database 26ai Free (`container-registry.oracle.com/database/free:latest`, Release 23.26.4.0.0), Kafka (KRaft), Kafka Connect (Debezium + MongoDB connector), a 3-node MongoDB 8.3 Enterprise replica set (a fourth, read-only, non-voting node is added live) with community `mongot` for Search, and a small Node.js ODL service with a web UI. The SQL Interface billing read needs that Enterprise server, the SQL Schema Builder, and the MongoDB JDBC driver.
 
 Name search is MongoDB Search on that `mongot`, with the `lucene.thai` analyzer. Sharding is not running here. Widening the replica set spreads reads. Splitting the data is still the Atlas story, and the screen says so.
 
@@ -58,7 +58,7 @@ cp .env.example .env          # optional: change SEED_ACCOUNTS (default 20 000 c
 ./scripts/smoke-test.sh       # both stages, both failure drills, a live fourth node, and an offline read
 ```
 
-* Demo UI → http://localhost:3000 (สุภา's phone on the left, the machinery on the right; **Her phone** or **Behind the phone** fills the screen)
+* Demo UI → http://localhost:3000 (อัง's phone on the left, the machinery on the right; **Her phone** or **Behind the phone** fills the screen)
 * Kafka UI (topics, connectors, messages) → http://localhost:8080
 * MongoDB → `mongodb://admin:admin@localhost:27017/?authSource=admin` (Compass works against whichever node is published; that is `mongo1`)
 * Oracle → `CPDB/cpdb@//localhost:1521/FREEPDB1` (SQL Developer / DBeaver), or `./scripts/demo.sh sql`
@@ -71,15 +71,15 @@ cp .env.example .env          # optional: change SEED_ACCOUNTS (default 20 000 c
 
 ## Run of show (≈ 15 min)
 
-The click-by-click script is `docs/demo-script.md`. The room watches สุภา's phone. The right-hand panel shows why that experience held.
+The click-by-click script is `docs/demo-script.md`. The room watches อัง's phone. The right-hand panel shows why that experience held.
 
-**0 · Set the scene.** The legacy CRM runs on Oracle. RAC and Data Guard can scale it and fail it over. The pain is the cost, the specialist time, and how long that takes before a promo night. โคม is the new channel. CustomerProfileDB stays the system of record.
+**0 · Set the scene.** The legacy CRM runs on Oracle. RAC and Data Guard can scale it and fail it over. The pain is the cost, the specialist time, and how long that takes before a promo night. MyTelco is the new channel. CustomerProfileDB stays the system of record.
 
 **1 · Her morning.** Home shows the plan, data and minutes left, the bill, and her lines, all from one Customer 360 read. Open the bill, the balance, and search `แพ็กเกจ` (`lucene.thai` on the catalog).
 
-**2 · Call centre.** Search `สุภา`. The card is the same document as the phone. A later purchase shows up on both without a reload.
+**2 · Call centre.** Search `อัง`. The card is the same document as the phone. A later purchase shows up on both without a reload.
 
-**3 · Promo night.** Start the spike on Oracle. She taps claim promo. Her tap latency is on the banner while Oracle's CPU climbs. Then serve the spike from the ODL. Her phone does not change. Oracle's CPU drops. RAC could absorb the spike too. It would not be ready by Friday.
+**3 · The three phases.** Open **Architecture**. Phase 1 is the lift and shift: her tap is the Oracle join, and the spike heats that same database. Phase 2 is the read-only ODL: CDC feeds MongoDB, the new channels read it, and the migrated app is unchanged. Phase 3 is Y-loading: the outbox, the election among the three voters, and a fourth read-only member with no vote. Live is this laptop running phase 3. Keys 1, 2, 3, and 0. RAC could absorb the spike too. It would not be ready by Friday.
 
 **4 · Kill primary.** The election timer is on the right. Her phone keeps the last screen, with at most a brief retry, and no error page. Restore the node when the room has seen the new primary.
 
@@ -87,7 +87,7 @@ The click-by-click script is `docs/demo-script.md`. The room watches สุภ�
 
 **6 · A tile with no release.** **Add eSIM / 5G add-on** on the document. A new tile appears on her phone. Oracle's tables do not change shape.
 
-**7 · Add a node.** On peak night, add a fourth MongoDB node. Say that this widens the replica set and is not sharding. She claims the promo again and is still fast.
+**7 · Add a node.** On peak night, add a fourth MongoDB node as a read-only member with no vote (`votes: 0`, `priority: 0`). The voters stay three, an odd number, so the node adds read capacity and an election cannot choose it. Say that this is not sharding. She claims the promo again and is still fast.
 
 **8 · The path from here.** Read offload, writes through the ODL, retire one legacy module at a time. A second region is Data Guard or GoldenGate on one side and another replica set or Atlas global clusters on the other. This laptop is one region. The slide outline that matches this screen is `docs/closing-outline.md`.
 
@@ -107,7 +107,7 @@ The Create Account form, the legacy error contract (`422 EB0048`, `422 EB0698`, 
 
 | Area | Demo | Production direction |
 |---|---|---|
-| MongoDB | 3-node MongoDB 8.3 community replica set, plus a fourth node added live, and one `mongot` (`mongodb/mongodb-community-search`) for Search with `lucene.thai` | Enterprise Advanced or Atlas when you want sharding, global clusters, or a managed Search deployment |
+| MongoDB | 3-node MongoDB 8.3 Enterprise replica set (`mongodb/mongodb-enterprise-server:8.3.18-ubuntu2204`, dev/eval), plus a fourth read-only non-voting node added live, and one `mongot` (`mongodb/mongodb-community-search`) for Search with `lucene.thai`. The billing report uses the MongoDB SQL Interface JDBC driver, which needs Enterprise and a schema from the SQL Schema Builder | Atlas when you want a managed SQL Interface, sharding, or global clusters |
 | Kafka | Single KRaft broker + Kafka Connect | The customer's existing Kafka platform; RF=3; schema registry (Avro/Protobuf) |
 | CDC | Debezium LogMiner, `online_catalog` strategy | Debezium LogMiner/XStream, or Oracle GoldenGate if already licensed; size redo/archive log retention for snapshot and catch-up |
 | Projection | Node.js change-stream worker | The same pattern, or Atlas Stream Processing / Kafka Streams; add DLQ, metrics and alerts |
@@ -136,11 +136,11 @@ odl/src/syncback.js         Stage 2: outbox → Oracle
 odl/src/init.js             collections, indexes, search index, connector registration
 odl/src/care.js            self-care view of one Customer 360 document, plus the catalog
 odl/src/purchase.js         add-on and top-up orders committed with the outbox
-odl/public/                 presenter UI: โคม on the left, machinery on the right
+odl/public/                 presenter UI: MyTelco on the left, machinery on the right
 odl/test/                   unit tests (node --test)
 scripts/demo.sh             up [--lite] | status | oracle-down | oracle-up | sql | mongo | logs | reset
 scripts/smoke-test.sh       both stages, the app's reads and purchases, both drills, the fourth node, and an offline read
-docs/demo-script.md         presenter script for the split screen, told through สุภา
+docs/demo-script.md         presenter script for the split screen, told through อัง
 docs/closing-outline.md     slide outline that matches the in-app closing screen
 ```
 

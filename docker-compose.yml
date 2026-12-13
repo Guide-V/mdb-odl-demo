@@ -127,7 +127,7 @@ services:
 
   # Community replica set plus one mongot. Search needs mongod 8.3 or later.
   mongo-key:
-    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
+    image: ${MONGO_IMAGE:-mongodb/mongodb-enterprise-server:8.3.18-ubuntu2204}
     user: "0:0"
     volumes:
       - mongo-key:/keyfile
@@ -137,7 +137,7 @@ services:
 
   # Existing data directories may be owned by the old image's uid. mongod runs as 1000.
   mongo-data-perm:
-    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
+    image: ${MONGO_IMAGE:-mongodb/mongodb-enterprise-server:8.3.18-ubuntu2204}
     user: "0:0"
     depends_on:
       mongo-key:
@@ -152,7 +152,7 @@ services:
     restart: "no"
 
   mongo1:
-    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
+    image: ${MONGO_IMAGE:-mongodb/mongodb-enterprise-server:8.3.18-ubuntu2204}
     hostname: mongo1
     container_name: telco-odl-mongo1
     user: "1000:1000"
@@ -177,7 +177,7 @@ services:
       start_period: 30s
 
   mongo2:
-    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
+    image: ${MONGO_IMAGE:-mongodb/mongodb-enterprise-server:8.3.18-ubuntu2204}
     hostname: mongo2
     container_name: telco-odl-mongo2
     user: "1000:1000"
@@ -198,7 +198,7 @@ services:
       start_period: 30s
 
   mongo3:
-    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
+    image: ${MONGO_IMAGE:-mongodb/mongodb-enterprise-server:8.3.18-ubuntu2204}
     hostname: mongo3
     container_name: telco-odl-mongo3
     user: "1000:1000"
@@ -219,7 +219,7 @@ services:
       start_period: 30s
 
   mongo-init:
-    image: ${MONGO_IMAGE:-mongodb/mongodb-community-server:8.3.18-ubuntu2204}
+    image: ${MONGO_IMAGE:-mongodb/mongodb-enterprise-server:8.3.18-ubuntu2204}
     network_mode: "service:mongo1"
     depends_on:
       mongo1:
@@ -312,7 +312,7 @@ services:
       - ./odl/src:/opt/odl/src:ro
       - ./odl/public:/opt/odl/public:ro
       - /var/run/docker.sock:/var/run/docker.sock
-    mem_limit: 384m
+    mem_limit: 768m
     depends_on:
       mongo-init:
         condition: service_completed_successfully

@@ -19,9 +19,13 @@ import {
 import { ODL_DB, RAW_DB } from "./tables.js";
 import { nameSearchPipeline, withPersonaFirst } from "./search.js";
 import { ensureCatalog } from "./catalog.js";
-import { PERSONA_ID, promoOffer, selfCareView } from "./care.js";
+import { ageLabel, ageMs, billingCsv, lastNight, parseBillingCsv } from "./batch.js";
+import { PERSONA_ID, legacyCustomer, promoOffer, selfCareView } from "./care.js";
+import { createFileStore, ftpGet, ftpPut, startFtp } from "./ftpd.js";
+import { queryBillingSql } from "./sqlbill.js";
 import { catalogSearchPipeline } from "./care.js";
 import { composePurchase } from "./purchase.js";
+import { applyPhase, buildArchitecture, normalizePhase, withMemberConfig } from "./architecture.js";
 
 const uri = process.env.MONGODB_URI
   || "mongodb://admin:admin@127.0.0.1:27017/?directConnection=true&authSource=admin";
@@ -96,6 +100,19 @@ async function careFor(accountId) {
   return { source: "customer360", ms: Date.now() - started, care };
 }
 
+async function oracleCare(accountId) {
+  const started = Date.now();
+  const rows = await legacyRows(accountId);
+  const doc = legacyCustomer(rows);
+  if (!doc) return null;
+  return { source: "oracle", via: "jdbc", ms: Date.now() - started, care: selfCareView(doc) };
+}
+
+async function careForPhase(accountId) {
+  if (demoPhase === "1") return oracleCare(accountId);
+  return careFor(accountId);
+}
+
 async function nextAccountSeq(session) {
   const doc = await counters.findOneAndUpdate(
     { _id: "accountNum" },
@@ -135,6 +152,7 @@ function summary(doc) {
 
 async function searchCustomers(q) {
   const query = String(q || "").trim();
+  if (query) noteActivity("search");
   const docs = await customer360.aggregate(nameSearchPipeline(query)).toArray();
   let customers = docs.map(summary);
   if (query) {
@@ -184,6 +202,19 @@ async function createPurchase(body) {
 }
 
 async function claimPromo(accountId) {
+  if (demoPhase === "1") {
+    const care = await oracleCare(accountId);
+    if (!care) throw new RequestError(404, "EX5007", "Customer was not found");
+    return {
+      source: "oracle",
+      via: "jdbc",
+      granted: true,
+      accountId: care.care.accountId,
+      name: care.care.name,
+      offer: promoOffer(),
+      ms: care.ms,
+    };
+  }
   const started = Date.now();
   const doc = await customer360.findOne(
     { _id: accountId },
@@ -203,6 +234,7 @@ async function claimPromo(accountId) {
 async function searchCatalog(q) {
   const query = String(q || "").trim();
   if (!query) return { source: "search", results: [] };
+  noteActivity("search");
   const docs = await odl.collection("catalog").aggregate(catalogSearchPipeline(query)).toArray();
   return {
     source: "search",
@@ -442,6 +474,176 @@ await counters.updateOne(
   { upsert: true },
 );
 
+const activity = { phone: [], agent: [], search: [], phoneMs: null, phoneMsAt: null };
+let demoPhase = "live";
+const ftpStore = createFileStore();
+let ftpServer = null;
+const BILLING_FILE = "billing-CA00000020.csv";
+const LEGACY_API_KEY = process.env.LEGACY_API_KEY || "odl-demo";
+const legacyState = { ftp: null, sql: null, api: { count: 0, at: null, ms: null } };
+let lastMembers = [];
+
+function noteActivity(kind, ms) {
+  const now = Date.now();
+  const list = activity[kind];
+  if (Array.isArray(list)) {
+    list.push(now);
+    const cut = now - 20000;
+    while (list.length && list[0] < cut) list.shift();
+  }
+  if (kind === "phone" && Number.isFinite(ms)) {
+    activity.phoneMs = ms;
+    activity.phoneMsAt = now;
+  }
+}
+
+function rememberPhoneMs(ms) {
+  if (!Number.isFinite(ms) || ms < 0 || ms > 60000) return;
+  activity.phoneMs = ms;
+  activity.phoneMsAt = Date.now();
+}
+
+async function replicaMembers(mongo) {
+  if (mongo?.phase === "electing") return lastMembers;
+  try {
+    const [status, config] = await Promise.all([
+      client.db("admin").command({ replSetGetStatus: 1 }),
+      client.db("admin").command({ replSetGetConfig: 1 }).catch(() => null),
+    ]);
+    const merged = withMemberConfig(status.members, config?.config?.members);
+    if (merged.length) lastMembers = merged;
+  } catch {
+    // Keep the last roster. The mapper marks the stopped member during an election.
+  }
+  return lastMembers;
+}
+
+async function loadSnapshot() {
+  const base = process.env.LOADGEN_URL || "";
+  if (!base) return { enabled: false, running: false, target: null, latest: null };
+  try {
+    const response = await fetch(`${base}/stats`, { signal: AbortSignal.timeout(1200) });
+    if (!response.ok) return { enabled: false, running: false, target: null, latest: null };
+    return await response.json();
+  } catch {
+    return { enabled: false, running: false, target: null, latest: null };
+  }
+}
+
+async function architectureSnapshot(phase = demoPhase) {
+  const drill = await drills.statusView();
+  const [members, load, projector] = await Promise.all([
+    replicaMembers(drill.mongo),
+    loadSnapshot(),
+    odl.collection("projector_state").findOne({ _id: "main" }, { projection: { updatedAt: 1 } }).catch(() => null),
+  ]);
+  const cdcAt = projector?.updatedAt ? new Date(projector.updatedAt).getTime() : null;
+  return applyPhase(buildArchitecture({
+    now: Date.now(),
+    members,
+    drill,
+    orders: drill.orders || {},
+    load,
+    activity,
+    cdcAt,
+    legacy: legacyState,
+  }), phase);
+}
+
+function ftpOptions() {
+  if (!ftpServer) throw new Error("FTP server is not listening");
+  return ftpServer;
+}
+
+async function exportBilling(when = "last-night") {
+  const rows = await legacyRows(PERSONA_ID);
+  const row = (rows || []).find((item) => item && (item.CA_ID || item.ca_id));
+  if (!row) throw new Error("Oracle did not return a billing row");
+  const field = (name) => row[name] ?? row[name.toLowerCase()];
+  const exportedAt = when === "now" ? new Date() : lastNight();
+  const csv = billingCsv({
+    accountId: field("CA_ID"),
+    name: field("CA_NAME"),
+    accountNo: field("CA_NUM"),
+    msisdn: field("MSISDN"),
+    product: field("PRODUCT_NAME"),
+    status: field("ASSET_STATUS"),
+  }, exportedAt);
+  await ftpPut(ftpOptions(), BILLING_FILE, csv);
+  const stored = parseBillingCsv(await ftpGet(ftpOptions(), BILLING_FILE));
+  legacyState.ftp = stored;
+  return fileReport(stored);
+}
+
+function fileReport(stored) {
+  const age = ageMs(stored?.exportedAt);
+  return {
+    source: "ftp",
+    via: "nightly file",
+    ...stored,
+    ageMs: age,
+    age: ageLabel(age),
+  };
+}
+
+async function billingReport(phase = demoPhase) {
+  if (String(phase) === "1") {
+    if (!ftpStore.read(BILLING_FILE)) await exportBilling("last-night");
+    const stored = parseBillingCsv(await ftpGet(ftpOptions(), BILLING_FILE));
+    legacyState.ftp = stored;
+    return fileReport(stored);
+  }
+  const fresh = await odl.collection("projector_state").findOne(
+    { _id: "main" },
+    { projection: { updatedAt: 1 } },
+  ).catch(() => null);
+  const row = await queryBillingSql({ uri: process.env.MONGODB_URI, accountId: PERSONA_ID });
+  if (!row.found) throw new Error("The SQL query did not find the customer");
+  const freshAt = fresh?.updatedAt ? new Date(fresh.updatedAt).getTime() : null;
+  legacyState.sql = { ms: row.ms, at: Date.now(), freshAt, name: row.name };
+  const age = freshAt == null ? null : Math.max(0, Date.now() - freshAt);
+  return {
+    source: "sql",
+    via: "MongoDB SQL Interface (Enterprise Advanced) · read-only",
+    name: row.name,
+    accountId: row.accountId,
+    accountNo: row.accountNo,
+    status: row.status,
+    ms: row.ms,
+    ageMs: age,
+    age: age == null ? "live" : ageLabel(age),
+  };
+}
+
+async function customerApi(accountId, key) {
+  if (key !== LEGACY_API_KEY) {
+    const error = new Error("API key required");
+    error.status = 401;
+    throw error;
+  }
+  const started = Date.now();
+  const doc = await customer360.findOne(
+    { _id: accountId },
+    { projection: { name: 1, accountId: 1, accountNo: 1, status: 1 } },
+  );
+  if (!doc) {
+    const error = new Error("Customer was not found");
+    error.status = 404;
+    throw error;
+  }
+  const ms = Date.now() - started;
+  legacyState.api = { count: (legacyState.api.count || 0) + 1, at: Date.now(), ms };
+  return {
+    api: "v1",
+    source: "customer360",
+    accountId: doc.accountId || doc._id,
+    name: doc.name,
+    accountNo: doc.accountNo || null,
+    status: doc.status || null,
+    ms,
+  };
+}
+
 const drills = createDrills({
   client,
   probeUri: uri,
@@ -503,12 +705,29 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/app/home") {
       const id = url.searchParams.get("id") || PERSONA_ID;
-      const home = await careFor(id);
+      const home = await careForPhase(id);
       if (!home) {
         send(res, 404, { message: "Customer was not found" });
         return;
       }
+      noteActivity("phone", home.ms);
       send(res, 200, home);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/app/seen") {
+      const body = await readJson(req);
+      rememberPhoneMs(Number(body.ms));
+      send(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/architecture") {
+      send(res, 200, await architectureSnapshot(url.searchParams.get("phase") || demoPhase));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/architecture/phase") {
+      const body = await readJson(req);
+      demoPhase = normalizePhase(body.phase);
+      send(res, 200, await architectureSnapshot(demoPhase));
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/app/catalog") {
@@ -535,7 +754,9 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/app/promo") {
       const body = await readJson(req);
-      send(res, 200, await claimPromo(body.accountId || PERSONA_ID));
+      const granted = await claimPromo(body.accountId || PERSONA_ID);
+      noteActivity("phone", granted.ms);
+      send(res, 200, granted);
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/app/purchase") {
@@ -548,11 +769,12 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/agent/customer") {
       const id = url.searchParams.get("id") || PERSONA_ID;
-      const home = await careFor(id);
+      const home = await careForPhase(id);
       if (!home) {
         send(res, 404, { message: "Customer was not found" });
         return;
       }
+      noteActivity("agent");
       send(res, 200, home);
       return;
     }
@@ -676,6 +898,26 @@ const server = createServer(async (req, res) => {
       send(res, 200, await updateAsset(await readJson(req)));
       return;
     }
+    if (req.method === "POST" && url.pathname === "/api/legacy/export") {
+      const body = await readJson(req).catch(() => ({}));
+      send(res, 200, await exportBilling(body.when === "now" ? "now" : "last-night"));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/legacy/billing") {
+      send(res, 200, await billingReport(url.searchParams.get("phase") || demoPhase));
+      return;
+    }
+    const customerApiMatch = url.pathname.match(/^\/api\/v1\/customers\/([^/]+)$/);
+    if (req.method === "GET" && customerApiMatch) {
+      try {
+        send(res, 200, await customerApi(decodeURIComponent(customerApiMatch[1]), req.headers["x-api-key"]));
+      } catch (error) {
+        if (error.status === 401) send(res, 401, { message: "API key required" });
+        else if (error.status === 404) send(res, 404, { message: "Customer was not found" });
+        else throw error;
+      }
+      return;
+    }
     if (req.method === "GET") {
       await serveStatic(res, url.pathname);
       return;
@@ -705,5 +947,11 @@ const server = createServer(async (req, res) => {
     send(res, 500, { message: "The ODL could not complete the request" });
   }
 });
+
+startFtp(ftpStore, { port: 0 }).then((server) => {
+  ftpServer = server;
+  log(`FTP listening on ${server.port}`);
+  exportBilling("last-night").catch((error) => log(`nightly file not seeded: ${error.message}`));
+}).catch((error) => log(`FTP did not start: ${error.message}`));
 
 server.listen(port, "0.0.0.0", () => log(`API listening on ${port}`));

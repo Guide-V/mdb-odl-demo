@@ -7,15 +7,15 @@ const doc = buildCustomer360({
   accounts: [
     {
       ROW_ID: "CA00000020", ACCOUNT_NUM: "42100000000020", ACCOUNT_TYPE: "Customer",
-      PARENT_ROW_ID: null, ROOT_ROW_ID: "CA00000020", NAME: "สุภา นาคินทร์", STATUS_CD: "Active",
+      PARENT_ROW_ID: null, ROOT_ROW_ID: "CA00000020", NAME: "อัง นาคินทร์", STATUS_CD: "Active",
     },
     {
       ROW_ID: "BA00000020", ACCOUNT_NUM: "42100010000020", ACCOUNT_TYPE: "Billing",
-      PARENT_ROW_ID: "CA00000020", ROOT_ROW_ID: "CA00000020", NAME: "สุภา นาคินทร์", STATUS_CD: "Active",
+      PARENT_ROW_ID: "CA00000020", ROOT_ROW_ID: "CA00000020", NAME: "อัง นาคินทร์", STATUS_CD: "Active",
     },
     {
       ROW_ID: "SA00000020", ACCOUNT_NUM: "42100030000020", ACCOUNT_TYPE: "Service",
-      PARENT_ROW_ID: "BA00000020", ROOT_ROW_ID: "CA00000020", NAME: "สุภา นาคินทร์", STATUS_CD: "Active",
+      PARENT_ROW_ID: "BA00000020", ROOT_ROW_ID: "CA00000020", NAME: "อัง นาคินทร์", STATUS_CD: "Active",
     },
   ],
   billProfiles: [],

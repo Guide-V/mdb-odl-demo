@@ -493,7 +493,10 @@ function paintLoad(body) {
   }
   const latestNodes = latest.nodes || {};
   const nodeText = Object.entries(latestNodes)
-    .map(([host, ops]) => `${host.split(":")[0]} ${ops}/s`)
+    .map(([host, ops]) => {
+      const name = host.split(":")[0];
+      return `${name === "mongo4" ? "mongo4 read-only, no vote" : name} ${ops}/s`;
+    })
     .join(" · ");
   $("node-reads").textContent = nodeText
     ? `${body.spread || latest.spread ? "Reads spread across secondaries" : "Reads pinned to one secondary"}: ${nodeText}`
@@ -542,7 +545,10 @@ $("btn-scale").addEventListener("click", async () => {
     $("scale-note").textContent = body.message || "The node did not join.";
     return;
   }
-  $("scale-note").textContent = `${body.host} is ${body.state}. Reads now spread across secondaries. This is not sharding. The data is still one copy. Sharding is the Atlas story.`;
+  const quiet = body.votes === 0 && body.priority === 0;
+  $("scale-note").textContent = quiet
+    ? `${body.host} is ${body.state}. Read-only, no vote. The voters stay an odd number, so this node adds read capacity and cannot be elected. This is not sharding.`
+    : `${body.host} is ${body.state}. Reads now spread across secondaries. This is not sharding. The data is still one copy. Sharding is the Atlas story.`;
   refreshLoad();
 });
 
@@ -591,8 +597,8 @@ function paintDrill(body) {
     : "";
   const customer = body.customer || {};
   $("drill-customer").textContent = customer.ok
-    ? `สุภา is on screen${customer.name ? `: ${customer.name}` : ""} · ${customer.ms} ms`
-    : "สุภา's document is not answering this instant.";
+    ? `อัง is on screen${customer.name ? `: ${customer.name}` : ""} · ${customer.ms} ms`
+    : "อัง's document is not answering this instant.";
 }
 
 async function refreshDrill() {
@@ -726,6 +732,6 @@ setInterval(refreshAgent, 1000);
 
 showTab("read");
 freshId();
-loadSamples().then(() => Promise.all([search("สุภา"), agentSearch("สุภา")])).catch((error) => {
+loadSamples().then(() => Promise.all([search("อัง"), agentSearch("อัง")])).catch((error) => {
   $("search-source").textContent = error.message;
 });

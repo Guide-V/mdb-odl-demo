@@ -267,6 +267,38 @@ ensure_mongot_password() {
 }
 
 # Pull only when the image is not already local, so a later offline `up` still works.
+ensure_sql_tools() {
+  local dir="${ROOT}/odl/sql"
+  local cache="${ROOT}/cache/sql"
+  mkdir -p "${dir}" "${cache}"
+  local jar="${dir}/mongodb-jdbc-4.0.3-all.jar"
+  local schema="${cache}/mongodb-schema-manager"
+  if [ ! -s "${jar}" ]; then
+    echo "Downloading the MongoDB JDBC driver."
+    curl -fL --retry 3 -o "${jar}" https://repo1.maven.org/maven2/org/mongodb/mongodb-jdbc/4.0.3/mongodb-jdbc-4.0.3-all.jar
+  fi
+  if [ ! -s "${schema}" ]; then
+    echo "Downloading the MongoDB SQL Schema Builder."
+    curl -fL --retry 3 -o "${schema}" https://downloads.mongodb.org/mongodb-schema-manager/x86_64/linux/openssl3/mongodb-schema-manager-v2.0.1
+    chmod +x "${schema}"
+  fi
+  if [ ! -s "${dir}/LegacyQuery.class" ]; then
+    javac --release 17 -encoding UTF-8 -cp "${jar}" "${dir}/LegacyQuery.java"
+  fi
+}
+
+ensure_sql_schema() {
+  local count
+  count="$(mongo_eval 'print(db.getSiblingDB("telco_odl").getCollection("__sql_schemas").countDocuments({_id:"customer360"}))' 2>/dev/null | tail -1 || true)"
+  if [ "${count}" = "1" ]; then
+    return 0
+  fi
+  echo "Generating the SQL schema for customer360."
+  "${ROOT}/cache/sql/mongodb-schema-manager" \
+    --uri "mongodb://${MONGO_USER}:${MONGO_PASSWORD}@127.0.0.1:${MONGO_PORT:-27017}/telco_odl?authSource=admin&directConnection=true" \
+    --ns-include "telco_odl.customer360" --jobs 1 --quiet
+}
+
 ensure_cached_image() {
   local image="$1"
   if docker image inspect "${image}" >/dev/null 2>&1; then
@@ -285,16 +317,17 @@ cmd_up() {
   done
   if [ "${LITE:-0}" = "1" ]; then lite=1; fi
   case "${MONGO_IMAGE:-}" in
-    ""|mongo:8.0|mongodb/mongodb-atlas-local*)
-      MONGO_IMAGE="mongodb/mongodb-community-server:8.3.18-ubuntu2204"
+    ""|mongo:8.0|mongodb/mongodb-atlas-local*|mongodb/mongodb-community-server:*)
+      MONGO_IMAGE="mongodb/mongodb-enterprise-server:8.3.18-ubuntu2204"
       export MONGO_IMAGE
       ;;
   esac
   MONGOT_IMAGE="${MONGOT_IMAGE:-mongodb/mongodb-community-search:1.79.1}"
   export MONGOT_IMAGE
   ensure_mongot_password
-  ensure_cached_image "${MONGO_IMAGE}"
+    ensure_cached_image "${MONGO_IMAGE}"
   ensure_cached_image "${MONGOT_IMAGE}"
+  ensure_sql_tools
   local -a args=(up -d --build)
   if [ "${lite}" = "1" ]; then
     echo "Lite mode: starting without the load generator."
@@ -308,6 +341,7 @@ cmd_up() {
   fi
   wait_oracle || return 1
   wait_snapshot || return 1
+  ensure_sql_schema || echo "SQL schema was not generated. The billing report stays on the nightly file until it is."
   echo "Stack is ready. UI is on http://localhost:${ODL_PORT:-3000}"
 }
 

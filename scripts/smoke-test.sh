@@ -90,6 +90,10 @@ restore() {
 }
 trap restore EXIT
 
+curl -sf -X POST -H "content-type: application/json" -d '{"phase":"live"}' "$BASE/api/architecture/phase" >/dev/null \
+  || fail "could not reset the architecture phase"
+echo "ok: architecture phase reset to live"
+
 echo "== stage 1: landing zone and Customer 360 =="
 
 states="$(curl -sf "$CONNECT/connectors?expand=status" | jq -r '.[] | "\(.status.name) \(.status.connector.state) \(.status.tasks[0].state // "none")"')"
@@ -104,10 +108,10 @@ curl -sf "$BASE/api/samples" | jq -e 'map(.accountId) | index("CA00000001") != n
 echo "ok: samples"
 
 require_search "สมชาย" "สมชาย" "name search สมชาย"
-require_search "สุภา" "สุภา" "name search สุภา"
+require_search "อัง" "อัง" "name search อัง"
 
 read="$(curl -sf "$BASE/api/customer360?id=CA00000020")"
-[[ "$(jq -r '.customer.name' <<<"$read")" == "สุภา นาคินทร์" ]] || fail "unexpected customer name"
+[[ "$(jq -r '.customer.name' <<<"$read")" == "อัง นาคินทร์" ]] || fail "unexpected customer name"
 [[ "$(jq -r '.legacy | length' <<<"$read")" -ge 2 ]] || fail "legacy join returned fewer than 2 rows"
 [[ "$(jq -r '.timings.customerMs' <<<"$read")" =~ ^[0-9]+$ ]] || fail "missing customer timing"
 echo "ok: legacy join and Customer 360 for CA00000020"
@@ -115,13 +119,13 @@ echo "ok: legacy join and Customer 360 for CA00000020"
 echo "== self-care app =="
 home="$(curl -sf "$BASE/api/app/home?id=CA00000020")"
 [[ "$(jq -r '.source' <<<"$home")" == "customer360" ]] || fail "home did not come from Customer 360"
-[[ "$(jq -r '.care.name' <<<"$home")" == "สุภา นาคินทร์" ]] || fail "home name"
+[[ "$(jq -r '.care.name' <<<"$home")" == "อัง นาคินทร์" ]] || fail "home name"
 [[ -n "$(jq -r '.care.plan.name' <<<"$home")" ]] || fail "home plan"
 [[ "$(jq -r '.care.lines | length' <<<"$home")" -ge 2 ]] || fail "home lines"
 [[ "$(jq -r '.care.bill.amountThb' <<<"$home")" -gt 0 ]] || fail "home bill"
 [[ "$(jq -r '.care.balanceThb' <<<"$home")" -ge 0 ]] || fail "home balance"
 [[ "$(jq -r '.care.data.remainingMb' <<<"$home")" -ge 0 ]] || fail "home data"
-echo "ok: self-care home for สุภา"
+echo "ok: self-care home for อัง"
 
 require_plan() {
   local start=${SECONDS} body=""
@@ -139,19 +143,62 @@ require_plan() {
   fail "Thai plan search did not return a plan: ${body}"
 }
 require_plan
+curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
+[[ "$(jq -r '.edges.search.lit' "$WORK/arch.json")" == "true" ]] || fail "architecture did not light mongot after Thai search"
+[[ "$(jq -r '.oracle.role' "$WORK/arch.json")" == "system of record" ]] || fail "architecture oracle role"
+echo "ok: architecture lit mongot for แพ็กเกจ"
+for spec in \
+  '1|.topology == "1" and .visible.direct == true and .visible.mongo == false and .visible.cdc == false and .visible.writeback == false and .visible.api == false' \
+  '2|.visible.mongo == true and .visible.cdc == true and .visible.writeback == false and .visible.mongot == true and .visible.migrated == true and .visible.direct == false' \
+  '3|.topology == "3" and .visible.writeback == true and .visible.cdc == true and .visible.direct == false and .visible.mongo == true' \
+  'live|.phase == "live" and .topology == "3" and .visible.writeback == true'
+do
+  key="${spec%%|*}"
+  expr="${spec#*|}"
+  curl -sf "$BASE/api/architecture?phase=$key" >"$WORK/phase.json"
+  jq -e "$expr" "$WORK/phase.json" >/dev/null || fail "architecture phase $key: $(cat "$WORK/phase.json")"
+  echo "ok: architecture phase $key"
+done
+curl -sf "$BASE/api/architecture" | jq -e '.phase == "live"' >/dev/null \
+  || fail "phase query changed the live default"
+curl -sf -X POST -H "content-type: application/json" -d '{"when":"last-night"}' "$BASE/api/legacy/export" >"$WORK/export.json" \
+  || fail "nightly export failed $(cat "$WORK/export.json" 2>/dev/null)"
+jq -e '.source == "ftp" and (.name | contains("อัง")) and .age == "last night"' "$WORK/export.json" >/dev/null \
+  || fail "nightly file is $(cat "$WORK/export.json")"
+curl -sf "$BASE/api/legacy/billing?phase=1" | jq -e '.source == "ftp" and (.name | contains("อัง")) and .age == "last night"' >/dev/null \
+  || fail "phase 1 billing report did not read the FTP file"
+echo "ok: phase 1 billing file is last night's export"
+curl -sf "$BASE/api/legacy/billing?phase=2" >"$WORK/sql.json" \
+  || fail "SQL billing failed $(cat "$WORK/sql.json" 2>/dev/null)"
+jq -e '.source == "sql" and (.name | contains("อัง")) and (.ms | type == "number") and (.via | contains("SQL Interface"))' "$WORK/sql.json" >/dev/null \
+  || fail "phase 2 SQL report is $(cat "$WORK/sql.json")"
+echo "ok: phase 2 SQL report $(jq -r '.name' "$WORK/sql.json") in $(jq -r '.ms' "$WORK/sql.json") ms, age $(jq -r '.age' "$WORK/sql.json")"
+status="$(curl -s -o "$WORK/body.json" -w '%{http_code}' "$BASE/api/v1/customers/CA00000020")"
+[[ "$status" == "401" ]] || fail "API without a key returned $status"
+curl -sf -H "x-api-key: odl-demo" "$BASE/api/v1/customers/CA00000020" >"$WORK/api.json" \
+  || fail "Customer 360 API failed $(cat "$WORK/api.json" 2>/dev/null)"
+jq -e '.api == "v1" and (.name | contains("อัง")) and (.ms | type == "number")' "$WORK/api.json" >/dev/null \
+  || fail "Customer 360 API is $(cat "$WORK/api.json")"
+echo "ok: phase 3 API $(jq -r '.name' "$WORK/api.json") in $(jq -r '.ms' "$WORK/api.json") ms"
+curl -sf "$BASE/api/architecture?phase=1" | jq -e '.visible.ftpPath == true and .visible.sqlPath == false and .visible.dataApi == false' >/dev/null \
+  || fail "phase 1 diagram still shows the SQL path"
+curl -sf "$BASE/api/architecture?phase=2" | jq -e '.visible.sqlPath == true and .visible.ftpPath == true and .visible.dataApi == false' >/dev/null \
+  || fail "phase 2 diagram did not keep FTP beside SQL"
+curl -sf "$BASE/api/architecture?phase=3" | jq -e '.visible.dataApi == true and .visible.sqlPath == true' >/dev/null \
+  || fail "phase 3 diagram hid the Customer 360 API"
 
 agent="$(curl -sf "$BASE/api/agent/customer?id=CA00000020")"
 [[ "$(jq -r '.care.name' <<<"$agent")" == "$(jq -r '.care.name' <<<"$home")" ]] || fail "agent and app disagree on the name"
 [[ "$(jq -r '.care.plan.name' <<<"$agent")" == "$(jq -r '.care.plan.name' <<<"$home")" ]] || fail "agent and app disagree on the plan"
 [[ "$(jq -r '.source' <<<"$agent")" == "search" || "$(jq -r '.source' <<<"$agent")" == "customer360" ]] || fail "agent source"
-agent_search="$(curl -sf --get "$BASE/api/agent/search" --data-urlencode "q=สุภา")"
+agent_search="$(curl -sf --get "$BASE/api/agent/search" --data-urlencode "q=อัง")"
 [[ "$(jq -r '.source' <<<"$agent_search")" == "search" ]] || fail "agent search did not use Atlas Search"
 jq -e '[.customers[].accountId] | index("CA00000020") != null' <<<"$agent_search" >/dev/null \
-  || fail "agent search missed สุภา"
-echo "ok: agent view matches the app for สุภา"
+  || fail "agent search missed อัง"
+echo "ok: agent view matches the app for อัง"
 [[ "$(jq -r '.tables.source' <<<"$read")" == "oracle" ]] || fail "side-by-side tables did not come from Oracle"
-[[ "$(jq -r '.tables.rows.CP_ACCOUNT | length' <<<"$read")" -ge 3 ]] || fail "expected สุภา's account tree"
-[[ "$(jq -r '.tables.rows.CP_ASSET_INSTANCE | length' <<<"$read")" -ge 1 ]] || fail "expected สุภา's lines"
+[[ "$(jq -r '.tables.rows.CP_ACCOUNT | length' <<<"$read")" -ge 3 ]] || fail "expected อัง's account tree"
+[[ "$(jq -r '.tables.rows.CP_ASSET_INSTANCE | length' <<<"$read")" -ge 1 ]] || fail "expected อัง's lines"
 [[ "$(jq -r '.joinSql' <<<"$read")" == *"cp_zipcode"* ]] || fail "join SQL missing"
 echo "ok: Oracle tables beside the join"
 
@@ -265,6 +312,13 @@ status="$(code_of POST /customer-account/v3/customer/accounts \
 expect 422 EB0698 "Failed Qualification"
 
 echo "== failure drills =="
+# A previous run may have left mongo4 able to be elected. Correct that before the drill.
+curl -sf -X POST "$BASE/api/scale/node" >"$WORK/scale.json" || fail "could not make mongo4 read-only $(cat "$WORK/scale.json" 2>/dev/null)"
+[[ "$(jq -r '.votes' "$WORK/scale.json")" == "0" && "$(jq -r '.priority' "$WORK/scale.json")" == "0" ]] \
+  || fail "mongo4 config before the election: $(cat "$WORK/scale.json")"
+[[ "$(jq -r '.state' "$WORK/scale.json")" == "SECONDARY" ]] \
+  || fail "mongo4 was $(jq -r '.state' "$WORK/scale.json") before the election"
+curl -sf -X POST -H "content-type: application/json" -d '{"running":false,"target":"odl"}' "$BASE/api/load" >/dev/null || true
 curl -sf -X POST "$BASE/api/drills/kill-primary" >/dev/null || fail "kill primary failed"
 election=""
 for _ in $(seq 1 50); do
@@ -277,19 +331,29 @@ for _ in $(seq 1 50); do
 done
 [[ "$election" =~ ^[0-9]+$ ]] || fail "primary election did not finish"
 name="$(curl -sf --max-time 20 "$BASE/api/customer360?id=CA00000020" | jq -r '.customer.name')"
-[[ "$name" == "สุภา นาคินทร์" ]] || fail "Customer 360 missed สุภา during failover"
+[[ "$name" == "อัง นาคินทร์" ]] || fail "Customer 360 missed อัง during failover"
 curl -sf -X POST "$BASE/api/drills/restore-mongo" >/dev/null || fail "restore mongo failed"
 lost="$(curl -sf "$BASE/api/drills" | jq -r '.orders.lost')"
 [[ "$lost" == "0" ]] || fail "lost $lost after the primary drill"
 echo "ok: primary election ${election}ms, lost ${lost}"
-require_search "สุภา" "สุภา" "search after primary election"
+curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
+[[ "$(jq -r '.mongo.electionMs' "$WORK/arch.json")" == "$election" ]] || fail "architecture election was $(jq -r '.mongo.electionMs' "$WORK/arch.json")"
+primary="$(jq -r '.mongo.primary' "$WORK/arch.json")"
+[[ "$primary" == mongo1 || "$primary" == mongo2 || "$primary" == mongo3 ]] \
+  || fail "election picked '$primary'; mongo4 must not become primary"
+jq -e '.members[] | select(.id == "mongo4" and .votes == 0 and .priority == 0 and .readOnly == true and .primary == false)' "$WORK/arch.json" >/dev/null \
+  || fail "mongo4 was eligible during the election: $(jq -c '.members' "$WORK/arch.json")"
+jq -e --arg id "$primary" '.members[] | select(.id == $id and .primary == true)' "$WORK/arch.json" >/dev/null \
+  || fail "architecture primary marker missing"
+echo "ok: architecture primary $primary after election ${election}ms"
+require_search "อัง" "อัง" "search after primary election"
 
 curl -sf -X POST "$BASE/api/drills/kill-oracle" >/dev/null || fail "kill oracle failed"
 sleep 1
 name="$(curl -sf --max-time 20 "$BASE/api/customer360?id=CA00000020" | jq -r '.customer.name')"
-[[ "$name" == "สุภา นาคินทร์" ]] || fail "Customer 360 missed สุภา while Oracle was down"
+[[ "$name" == "อัง นาคินทร์" ]] || fail "Customer 360 missed อัง while Oracle was down"
 home_down="$(curl -sf --max-time 20 "$BASE/api/app/home?id=CA00000020")"
-[[ "$(jq -r '.care.name' <<<"$home_down")" == "สุภา นาคินทร์" ]] || fail "self-care home missed สุภา while Oracle was down"
+[[ "$(jq -r '.care.name' <<<"$home_down")" == "อัง นาคินทร์" ]] || fail "self-care home missed อัง while Oracle was down"
 [[ "$(jq -r '.care.balanceThb' <<<"$home_down")" -ge 0 ]] || fail "balance missing while Oracle was down"
 status="$(code_of POST /customer-account/v3/customer/accounts \
   "{\"activity\":\"Prospect\",\"idCardNum\":\"$(python3 - <<'PY'
@@ -322,6 +386,12 @@ curl -sf "$BASE/api/drills" >"$WORK/drill.json"
 [[ "$(jq -r '.orders.lost' "$WORK/drill.json")" == "0" ]] || fail "lost an order while Oracle was down"
 [[ "$(jq -r '.orders.retrying' "$WORK/drill.json")" -ge 1 ]] || fail "outage order was not RETRYING"
 echo "ok: Oracle down, $queued queued, $purchase_id activating, lost 0"
+curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
+[[ "$(jq -r '.oracle.phase' "$WORK/arch.json")" == "down" ]] || fail "architecture still says Oracle is $(jq -r '.oracle.phase' "$WORK/arch.json")"
+[[ "$(jq -r '.edges.writeback.tone' "$WORK/arch.json")" == "waiting" ]] || fail "architecture write-back was not waiting"
+[[ "$(jq -r '.edges.writeback.retrying' "$WORK/arch.json")" -ge 1 ]] || fail "architecture did not count RETRYING"
+[[ "$(jq -r '.orders.lost' "$WORK/arch.json")" == "0" ]] || fail "architecture lost $(jq -r '.orders.lost' "$WORK/arch.json")"
+echo "ok: architecture shows Oracle down, write-back waiting, lost 0"
 curl -sf -X POST "$BASE/api/drills/restore-oracle" >/dev/null || fail "restore oracle failed"
 drained=""
 for _ in $(seq 1 40); do
@@ -347,12 +417,56 @@ done
 [[ -n "$active" ]] || fail "add-on $purchase_id did not become active: $(cat "$WORK/home.json")"
 [[ "$(curl -sf "$BASE/api/drills" | jq -r '.orders.lost')" == "0" ]] || fail "lost an order after restore"
 echo "ok: Oracle restored, $queued synced, $purchase_id active, lost 0"
+drained_arch=""
+for _ in $(seq 1 20); do
+  curl -sf "$BASE/api/architecture" >"$WORK/arch.json" || true
+  if [[ "$(jq -r '.oracle.phase' "$WORK/arch.json")" == "up" \
+    && "$(jq -r '.edges.writeback.tone' "$WORK/arch.json")" == "synced" \
+    && "$(jq -r '.edges.writeback.retrying' "$WORK/arch.json")" == "0" \
+    && "$(jq -r '.orders.lost' "$WORK/arch.json")" == "0" ]]; then
+    drained_arch=yes
+    break
+  fi
+  sleep 1
+done
+[[ -n "$drained_arch" ]] || fail "architecture did not drain: $(cat "$WORK/arch.json")"
+echo "ok: architecture write-back drained, lost 0"
 
 echo "== add a node =="
 curl -sf -X POST "$BASE/api/scale/node" >"$WORK/scale.json" || fail "add node failed $(cat "$WORK/scale.json" 2>/dev/null)"
-[[ "$(jq -r '.state' "$WORK/scale.json")" == "SECONDARY" || "$(jq -r '.state' "$WORK/scale.json")" == "PRIMARY" ]] \
+[[ "$(jq -r '.state' "$WORK/scale.json")" == "SECONDARY" ]] \
   || fail "mongo4 is $(jq -r '.state' "$WORK/scale.json")"
-echo "ok: $(jq -r '.host' "$WORK/scale.json") joined as $(jq -r '.state' "$WORK/scale.json")"
+[[ "$(jq -r '.votes' "$WORK/scale.json")" == "0" && "$(jq -r '.priority' "$WORK/scale.json")" == "0" ]] \
+  || fail "mongo4 votes/priority: $(cat "$WORK/scale.json")"
+echo "ok: $(jq -r '.host' "$WORK/scale.json") joined as read-only secondary, votes 0 priority 0"
+conf="$(./scripts/demo.sh mongo 'const m = rs.conf().members.find((member) => member.host === "mongo4:27017"); print(m ? (m.votes + " " + m.priority) : "missing");')"
+[[ "$conf" == *"0 0"* ]] || fail "rs.conf mongo4 is ${conf}"
+echo "ok: rs.conf mongo4 votes 0 priority 0"
+curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
+jq -e '.members[] | select(.id == "mongo4" and .votes == 0 and .priority == 0 and .readOnly == true and .state == "SECONDARY" and .primary == false)' "$WORK/arch.json" >/dev/null \
+  || fail "architecture mongo4 is $(jq -c '.members' "$WORK/arch.json")"
+echo "ok: architecture shows mongo4 read-only with no vote"
+curl -sf -X POST -H "content-type: application/json" -d '{"running":false,"target":"odl"}' "$BASE/api/load" >/dev/null || true
+curl -sf -X POST "$BASE/api/drills/kill-primary" >/dev/null || fail "kill primary after mongo4 failed"
+fourth_election=""
+for _ in $(seq 1 50); do
+  curl -sf "$BASE/api/drills" >"$WORK/drill.json"
+  if [[ "$(jq -r '.mongo.phase' "$WORK/drill.json")" == "serving" ]]; then
+    fourth_election="$(jq -r '.mongo.electionMs' "$WORK/drill.json")"
+    break
+  fi
+  sleep 0.4
+done
+[[ "$fourth_election" =~ ^[0-9]+$ ]] || fail "election after mongo4 did not finish"
+curl -sf -X POST "$BASE/api/drills/restore-mongo" >/dev/null || fail "restore mongo after the fourth-node election failed"
+sleep 1
+curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
+fourth_primary="$(jq -r '.mongo.primary' "$WORK/arch.json")"
+[[ "$fourth_primary" == mongo1 || "$fourth_primary" == mongo2 || "$fourth_primary" == mongo3 ]] \
+  || fail "election after mongo4 picked '$fourth_primary'"
+jq -e '.members[] | select(.id == "mongo4" and .primary == false and .votes == 0 and .priority == 0)' "$WORK/arch.json" >/dev/null \
+  || fail "mongo4 changed role during the election: $(jq -c '.members' "$WORK/arch.json")"
+echo "ok: election after mongo4 ${fourth_election}ms, primary ${fourth_primary}"
 require_search "สมชาย" "สมชาย" "search after the fourth node joined"
 
 echo "== offline =="
@@ -364,9 +478,9 @@ sudo -n iptables-legacy -I DOCKER-USER 1 -i br-+ ! -o br-+ -j REJECT
 if curl -sf --max-time 5 https://example.com >/dev/null; then
   fail "host could still reach the internet"
 fi
-curl -sf --max-time 15 "$BASE/api/customer360?id=CA00000020" | jq -e '.customer.name == "สุภา นาคินทร์"' >/dev/null \
+curl -sf --max-time 15 "$BASE/api/customer360?id=CA00000020" | jq -e '.customer.name == "อัง นาคินทร์"' >/dev/null \
   || fail "Customer 360 failed with egress blocked"
-curl -sf --max-time 15 "$BASE/api/app/home?id=CA00000020" | jq -e '.care.name == "สุภา นาคินทร์" and .source == "customer360"' >/dev/null \
+curl -sf --max-time 15 "$BASE/api/app/home?id=CA00000020" | jq -e '.care.name == "อัง นาคินทร์" and .source == "customer360"' >/dev/null \
   || fail "self-care home failed with egress blocked"
 curl -sf --max-time 15 --get "$BASE/api/app/search" --data-urlencode "q=แพ็กเกจ" \
   | jq -e '.source == "search" and ([.results[] | select(.kind == "plan")] | length > 0)' >/dev/null \

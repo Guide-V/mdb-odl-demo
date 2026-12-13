@@ -31,11 +31,19 @@ export function primaryMember(status) {
   return (status?.members || []).find((member) => member.stateStr === "PRIMARY") || null;
 }
 
+// The fourth node adds read capacity. It does not vote and it cannot be elected,
+// so the three voting members stay an odd number.
 export function configWithNode(config, host) {
   const members = (config?.members || []).map((member) => ({ ...member }));
-  if (members.some((member) => member.host === host)) return { ...config, members };
+  const existing = members.find((member) => member.host === host);
+  if (existing) {
+    if (existing.priority === 0 && existing.votes === 0) return { ...config, members };
+    existing.priority = 0;
+    existing.votes = 0;
+    return { ...config, version: Number(config?.version || 1) + 1, members };
+  }
   const id = members.reduce((max, member) => Math.max(max, member._id), -1) + 1;
-  members.push({ _id: id, host, priority: 1 });
+  members.push({ _id: id, host, priority: 0, votes: 0 });
   return { ...config, version: Number(config?.version || 1) + 1, members };
 }
 

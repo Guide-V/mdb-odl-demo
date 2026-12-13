@@ -7,3 +7,6 @@ dist/
 .vscode/
 oracle/oradata/
 mongo/secrets/
+cache/
+odl/sql/*.jar
+odl/sql/*.class
