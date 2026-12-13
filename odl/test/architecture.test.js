@@ -211,6 +211,10 @@ test("search lights mongot and CDC flows only after a real projector batch", () 
   assert.equal(live.edges.search.lit, true);
   assert.equal(live.edges.cdc.flowing, true);
   assert.equal(live.edges.cdc.ageMs, 1000);
+  assert.equal(live.edges.cdc.down, false);
+  const failed = base({ cdcAt: now - 1000, cdcDown: true });
+  assert.equal(failed.edges.cdc.down, true);
+  assert.equal(failed.edges.cdc.flowing, false);
   const old = base({ cdcAt: now - 20000, activity: { search: [now - 20000] } });
   assert.equal(old.edges.search.lit, false);
   assert.equal(old.edges.cdc.flowing, false);

@@ -158,6 +158,7 @@ body.layout-ops .stage { grid-template-columns: 1fr; }
 .arch-edge-label { font-size: 12px; fill: #3d4a44; font-weight: 650; }
 .lost-label { font-size: 16px; font-weight: 750; fill: #1c6b44; }
 .lost-label.bad { fill: #8e2e2e; }
+.cdc-label.is-down { fill: #8e2e2e; }
 #node-oracle.hot rect { fill: #f6d2c2; stroke: #a8642a; }
 #node-oracle.down rect { fill: #f8ecec; stroke: #8e2e2e; }
 #node-mongot.lit rect { fill: #f8ecd3; stroke: #a8642a; }

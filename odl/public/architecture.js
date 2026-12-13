@@ -1,6 +1,6 @@
 // Live architecture diagram. The picture is a rendering of /api/architecture.
 // Dots are added only while that payload says the path is actually moving.
-import { LABELS, MEMBER_SLOTS, NODES, VIEWBOX } from "./diagram-layout.js";
+import { LABELS, MEMBER_SLOTS, NODES, VIEWBOX, cdcEdge, cdcLabelText } from "./diagram-layout.js";
 
 const NS = "http://www.w3.org/2000/svg";
 
@@ -9,7 +9,7 @@ const EDGES = {
   agentRead: "M 216 142 L 360 90",
   read: "M 570 72 L 590 90",
   search: "M 465 124 L 590 270",
-  cdc: "M 1020 470 L 1020 300 L 820 283",
+  cdc: cdcEdge("mongo1").d,
   writeback: "M 590 120 L 560 120 L 560 460 L 700 460",
   directPhone: "M 116 90 L 116 400 L 700 450",
   directAgent: "M 216 178 L 250 400 L 700 480",
@@ -145,14 +145,10 @@ function memberLabel(state) {
   }[state] || state;
 }
 
-function cdcLabel(cdc) {
-  if (cdc.flowing) return "CDC · just now";
-  if (cdc.ageMs == null || cdc.ageMs < 0) return "CDC quiet";
-  const seconds = Math.round(cdc.ageMs / 1000);
-  if (seconds < 90) return `CDC quiet · ${Math.max(1, seconds)}s`;
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 90) return `CDC quiet · ${minutes}m`;
-  return `CDC quiet · ${Math.round(minutes / 60)}h`;
+function pointCdc(primaryId) {
+  const edge = cdcEdge(primaryId || "mongo1");
+  const path = document.getElementById("edge-cdc");
+  if (path && path.getAttribute("d") !== edge.d) path.setAttribute("d", edge.d);
 }
 
 function memberPill(member) {
@@ -230,8 +226,10 @@ function paint(view) {
   document.querySelector(".write-label")?.classList.toggle("is-off", !show.writeback);
   document.querySelector(".election-label")?.classList.toggle("is-off", !show.mongo);
   document.querySelector(".lost-label")?.classList.toggle("is-off", !show.writeback);
-  const cdc = view.edges.cdc;
-  setText(".cdc-label", cdcLabel(cdc));
+  pointCdc(view.mongo?.primary);
+  const cdc = view.edges.cdc || {};
+  setText(".cdc-label", cdcLabelText(cdc));
+  document.querySelector(".cdc-label")?.classList.toggle("is-down", Boolean(cdc.down));
   const back = view.edges.writeback;
   setText(".write-label", back.tone === "waiting"
     ? `Outbox · ${back.retrying + back.pending} waiting`

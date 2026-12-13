@@ -678,12 +678,36 @@ async function measureCdcImpact() {
   }
 }
 
+let cdcHealth = { down: false, at: 0 };
+
+async function cdcConnectorDown() {
+  if (Date.now() - cdcHealth.at < 5000) return cdcHealth.down;
+  try {
+    const response = await fetch(`${CONNECT_URL}/connectors/${CDC_SOURCE}/status`, {
+      signal: AbortSignal.timeout(800),
+    });
+    if (!response.ok) {
+      cdcHealth = { down: true, at: Date.now() };
+      return true;
+    }
+    const body = await response.json();
+    const taskDown = (body.tasks || []).some((task) => task.state === "FAILED");
+    const down = body.connector?.state === "FAILED" || taskDown;
+    cdcHealth = { down, at: Date.now() };
+    return down;
+  } catch {
+    cdcHealth = { ...cdcHealth, at: Date.now() };
+    return cdcHealth.down;
+  }
+}
+
 async function architectureSnapshot(phase = demoPhase) {
   const drill = await drills.statusView();
-  const [members, load, projector] = await Promise.all([
+  const [members, load, projector, cdcDown] = await Promise.all([
     replicaMembers(drill.mongo),
     loadSnapshot(),
     odl.collection("projector_state").findOne({ _id: "main" }, { projection: { updatedAt: 1 } }).catch(() => null),
+    cdcConnectorDown(),
   ]);
   const cdcAt = projector?.updatedAt ? new Date(projector.updatedAt).getTime() : null;
   return applyPhase({
@@ -695,6 +719,7 @@ async function architectureSnapshot(phase = demoPhase) {
       load,
       activity,
       cdcAt,
+      cdcDown,
       legacy: legacyState,
     }),
     readPaths,

@@ -35,7 +35,7 @@ export const LABELS = {
   phone: { x: 230, y: 48, size: 13 },
   agent: { x: 230, y: 158, size: 13 },
   direct: { x: 16, y: 386, size: 13 },
-  cdc: { x: 840, y: 278, size: 13 },
+  cdc: { x: 868, y: 268, size: 13 },
   write: { x: 700, y: 376, size: 13 },
   election: { x: 606, y: 214, size: 13 },
   lost: { x: 1040, y: 470, size: 16 },
@@ -71,11 +71,42 @@ export const SAMPLE_TEXT = {
   phone: "132 ms",
   agent: "reading",
   direct: "132 ms · JDBC",
-  cdc: "CDC quiet · 88m",
+  cdc: "CDC · last change 88m ago",
   write: "Outbox · 12 waiting",
   election: "Election 4.1s · primary mongo3",
   lost: "0 lost",
 };
+
+// CDC lands on the bottom edge of the replica set, under whichever member is primary.
+// The rise stays to the right of mongot, then crosses the gap under the cluster.
+export function cdcEdge(primaryId = "mongo1") {
+  const cluster = NODES.mongo;
+  const slot = MEMBER_SLOTS[primaryId] || MEMBER_SLOTS.mongo1;
+  const end = {
+    x: cluster.x + slot.x + slot.w / 2,
+    y: cluster.y + cluster.h,
+  };
+  const oracle = NODES.oracle;
+  const clearOfSearch = NODES.mongot.x + NODES.mongot.w + 36;
+  const riseX = Math.min(oracle.x + oracle.w - 24, Math.max(clearOfSearch, end.x));
+  const gapY = cluster.y + cluster.h + 8;
+  return {
+    d: `M ${riseX} ${oracle.y} L ${riseX} ${gapY} L ${end.x} ${gapY} L ${end.x} ${end.y}`,
+    end,
+    label: LABELS.cdc,
+  };
+}
+
+export function cdcLabelText({ flowing = false, ageMs = null, down = false } = {}) {
+  if (down) return "CDC down";
+  if (flowing) return "CDC · streaming";
+  if (!Number.isFinite(ageMs) || ageMs < 0) return "CDC · waiting";
+  const seconds = Math.max(0, Math.round(ageMs / 1000));
+  if (seconds < 90) return `CDC · last change ${Math.max(1, seconds)}s ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 90) return `CDC · last change ${minutes}m ago`;
+  return `CDC · last change ${Math.round(minutes / 60)}h ago`;
+}
 
 export function sceneBoxes(phase, { hasMongo4 = false, texts = SAMPLE_TEXT } = {}) {
   const show = visibilityFor(phase);

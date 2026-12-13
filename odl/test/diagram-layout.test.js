@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  NODES, SAMPLE_TEXT, VIEWPORTS, gap, intersects, scaled, sceneBoxes, textFits,
+  MEMBER_SLOTS, NODES, SAMPLE_TEXT, VIEWPORTS, cdcEdge, cdcLabelText, gap, intersects, scaled, sceneBoxes, textFits,
 } from "../public/diagram-layout.js";
 
 const PHASES = ["live", "1", "2", "3"];
@@ -48,6 +48,38 @@ test("titles and subtitles stay inside their boxes", () => {
   for (const node of Object.values(NODES)) {
     assert.equal(textFits(node, node.title, 15, 28), true, node.title);
     if (node.sub) assert.equal(textFits(node, node.sub, 12, 48), true, node.sub);
+  }
+});
+
+test("the CDC arrow ends on the replica set, under the primary, and not on mongot", () => {
+  const cluster = NODES.mongo;
+  const search = NODES.mongot;
+  for (const id of ["mongo1", "mongo2", "mongo3", "mongo4"]) {
+    const edge = cdcEdge(id);
+    const slot = MEMBER_SLOTS[id];
+    assert.equal(edge.end.y, cluster.y + cluster.h, id);
+    assert.equal(edge.end.x, cluster.x + slot.x + slot.w / 2, id);
+    assert.ok(edge.end.x > cluster.x && edge.end.x < cluster.x + cluster.w, id);
+    const onSearch = edge.end.x >= search.x && edge.end.x <= search.x + search.w
+      && edge.end.y >= search.y && edge.end.y <= search.y + search.h;
+    assert.equal(onSearch, false, id);
+    assert.ok(!edge.d.endsWith("283"), id);
+  }
+});
+
+test("the CDC label names the last change and does not cover a box", () => {
+  assert.equal(cdcLabelText({ flowing: true, ageMs: 1000 }), "CDC · streaming");
+  assert.equal(cdcLabelText({ flowing: false, ageMs: 26 * 60 * 1000 }), "CDC · last change 26m ago");
+  assert.equal(cdcLabelText({ down: true, flowing: true, ageMs: 1000 }), "CDC down");
+  assert.equal(SAMPLE_TEXT.cdc.startsWith("CDC · last change"), true);
+  for (const phase of PHASES) {
+    const boxes = sceneBoxes(phase, { hasMongo4: true });
+    const label = boxes.find((box) => box.id === "cdc-label");
+    assert.ok(label, phase);
+    for (const box of boxes) {
+      if (box.id === "cdc-label") continue;
+      assert.equal(intersects(label, box), false, `${phase}: CDC label overlaps ${box.id}`);
+    }
   }
 });
 
