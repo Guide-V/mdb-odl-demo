@@ -30,8 +30,8 @@ export function nameSearchPipeline(query) {
   ];
 }
 
-// The seed repeats Thai names. The demo follows one อัง, so when the query
-// is part of her name she is the first row the agent sees.
+// The seed names one customer อัง นาคินทร์. If a search still returns other
+// people, she is the first row the agent sees.
 export function withPersonaFirst(customers, persona, limit = 8) {
   if (!persona?.accountId) return (customers || []).slice(0, limit);
   const others = (customers || []).filter((customer) => customer.accountId !== persona.accountId);
