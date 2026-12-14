@@ -30,6 +30,7 @@ import {
   normalizeReadPaths, purchasePauses, withMemberConfig,
 } from "./architecture.js";
 import { impactDelta, redoPerMinute } from "./impact.js";
+import { readOracleCpu } from "./oraclecpu.js";
 
 const uri = process.env.MONGODB_URI
   || "mongodb://admin:admin@127.0.0.1:27017/?directConnection=true&authSource=admin";
@@ -577,15 +578,27 @@ async function replicaMembers(mongo) {
   return lastMembers;
 }
 
-async function loadSnapshot() {
-  const base = process.env.LOADGEN_URL || "";
-  if (!base) return { enabled: false, running: false, target: null, latest: null };
+let oracleCpuCache = { share: null, cores: null };
+
+function loadView() {
+  return {
+    enabled: true,
+    running: false,
+    target: null,
+    latest: {
+      oracleCpu: oracleCpuCache.share,
+      oracleCores: oracleCpuCache.cores,
+    },
+  };
+}
+
+async function refreshOracleCpu() {
   try {
-    const response = await fetch(`${base}/stats`, { signal: AbortSignal.timeout(1200) });
-    if (!response.ok) return { enabled: false, running: false, target: null, latest: null };
-    return await response.json();
+    const reading = await readOracleCpu();
+    if (!reading) return;
+    oracleCpuCache = { share: reading.share, cores: reading.cores };
   } catch {
-    return { enabled: false, running: false, target: null, latest: null };
+    // Keep the last share. The next sample tries again.
   }
 }
 
@@ -636,17 +649,30 @@ function midpoint(values) {
   return sorted[Math.floor((sorted.length - 1) / 2)];
 }
 
+async function sampleJoinMs() {
+  const started = performance.now();
+  await withOracle(async (connection) => {
+    await connection.execute(
+      legacyJoinSql,
+      { row_id: PERSONA_ID },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT },
+    );
+  });
+  return performance.now() - started;
+}
+
 async function sampleImpactWindow(ms = 15000) {
   const redoStart = await redoBytes();
   const started = Date.now();
   const cpus = [];
   const lats = [];
   while (Date.now() - started < ms) {
-    const load = await loadSnapshot();
-    const cpu = load?.latest?.oracleCpu;
-    const latency = load?.latest?.oracleLatencyMs;
-    if (Number.isFinite(cpu)) cpus.push(cpu);
-    if (Number.isFinite(latency)) lats.push(latency);
+    if (Number.isFinite(oracleCpuCache.share)) cpus.push(oracleCpuCache.share);
+    try {
+      lats.push(await sampleJoinMs());
+    } catch {
+      // Oracle is down or still opening. Redo and CPU still count.
+    }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
   const redoEnd = await redoBytes();
@@ -703,12 +729,12 @@ async function cdcConnectorDown() {
 
 async function architectureSnapshot(phase = demoPhase) {
   const drill = await drills.statusView();
-  const [members, load, projector, cdcDown] = await Promise.all([
+  const [members, projector, cdcDown] = await Promise.all([
     replicaMembers(drill.mongo),
-    loadSnapshot(),
     odl.collection("projector_state").findOne({ _id: "main" }, { projection: { updatedAt: 1 } }).catch(() => null),
     cdcConnectorDown(),
   ]);
+  const load = loadView();
   const cdcAt = projector?.updatedAt ? new Date(projector.updatedAt).getTime() : null;
   return applyPhase({
     ...buildArchitecture({
@@ -835,28 +861,6 @@ const drills = createDrills({
     }
   },
 });
-
-async function proxyLoad(req, res) {
-  const base = process.env.LOADGEN_URL || "";
-  if (!base) {
-    send(res, 200, { enabled: false, mode: "lite", message: "Lite mode skips the load generator." });
-    return;
-  }
-  try {
-    const init = { method: req.method, headers: { "content-type": "application/json" } };
-    if (req.method !== "GET") init.body = JSON.stringify(await readJson(req));
-    const response = await fetch(`${base}${req.method === "GET" ? "/stats" : "/control"}`, init);
-    const body = await response.json();
-    send(res, response.status, body);
-  } catch (error) {
-    send(res, 200, {
-      enabled: false,
-      mode: "lite",
-      message: "The load generator is not running. Start without --lite to show peak night.",
-      detail: error.message,
-    });
-  }
-}
 
 async function readyCatalog() {
   for (;;) {
@@ -1069,23 +1073,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/scale/node") {
-      const added = await addFourthMember(client, uri);
-      let spread = null;
-      try {
-        const response = await fetch(`${process.env.LOADGEN_URL || ""}/control`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ running: true, target: "odl", spread: true }),
-        });
-        spread = await response.json();
-      } catch (error) {
-        spread = { enabled: false, mode: "lite", message: error.message };
-      }
-      send(res, 200, { ...added, load: spread });
-      return;
-    }
-    if ((req.method === "GET" || req.method === "POST") && url.pathname === "/api/load") {
-      await proxyLoad(req, res);
+      send(res, 200, await addFourthMember(client, uri));
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/oracle/asset-status") {
@@ -1151,5 +1139,8 @@ startFtp(ftpStore, { port: 0 }).then((server) => {
   log(`FTP listening on ${server.port}`);
   exportBilling("last-night").catch((error) => log(`nightly file not seeded: ${error.message}`));
 }).catch((error) => log(`FTP did not start: ${error.message}`));
+
+refreshOracleCpu();
+setInterval(refreshOracleCpu, 2000);
 
 server.listen(port, "0.0.0.0", () => log(`API listening on ${port}`));

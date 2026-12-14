@@ -48,8 +48,7 @@ export function buildArchitecture({
   const oraclePhase = drill.oracle?.phase || "unknown";
   const latest = load.latest || {};
   const cpu = Number.isFinite(latest.oracleCpu) ? latest.oracleCpu : null;
-  const spikeOnOracle = Boolean(load.enabled !== false && load.running && load.target === "oracle");
-  const hot = Boolean(spikeOnOracle && cpu != null && cpu >= ORACLE_HOT_CPU);
+  const hot = Boolean(cpu != null && cpu >= ORACLE_HOT_CPU);
   const phoneReads = recentCount(activity.phone, now);
   const agentReads = recentCount(activity.agent, now);
   const phoneFresh = Number.isFinite(activity.phoneMs)

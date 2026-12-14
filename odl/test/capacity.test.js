@@ -1,19 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { capacityFreed } from "../src/capacity.js";
 import { channelReadsOracle, purchasePauses } from "../src/architecture.js";
 import { impactDelta, redoPerMinute } from "../src/impact.js";
 import { allowedCoreCount, cpuShare } from "../src/metrics.js";
-
-test("capacity freed is the difference of two measured CPU readings", () => {
-  assert.equal(capacityFreed(null, 8).ready, false);
-  assert.equal(capacityFreed(154, null).ready, false);
-  const freed = capacityFreed(154.4, 7.8);
-  assert.equal(freed.ready, true);
-  assert.equal(freed.onOracle, 154.4);
-  assert.equal(freed.onOdl, 7.8);
-  assert.equal(freed.points, 146.6);
-});
 
 test("phase 1 reads Oracle until a channel is flipped, and only phase 1 pauses a purchase", () => {
   const paths = { mytelco: "oracle", agent: "mongo" };

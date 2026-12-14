@@ -44,7 +44,7 @@
         <button type="button" id="tab-agent" data-tab="agent" aria-controls="panel-agent">Call centre</button>
         <button type="button" id="tab-change" data-tab="change" aria-controls="panel-change">Changes everywhere in seconds</button>
         <button type="button" id="tab-write" data-tab="write" aria-controls="panel-write">Open a new line in one step</button>
-        <button type="button" id="tab-peak" data-tab="peak" aria-controls="panel-peak">Peak night</button>
+        <button type="button" id="tab-peak" data-tab="peak" aria-controls="panel-peak">Capacity</button>
         <button type="button" id="tab-fail" data-tab="fail" aria-controls="panel-fail">When things fail</button>
         <button type="button" id="tab-path" data-tab="path" aria-controls="panel-path">The path from here</button>
       </nav>
@@ -56,7 +56,7 @@
       </div>
       <aside class="hood">
         <h2>Under the hood</h2>
-        <p>This drawing is <code>GET /api/architecture</code>. Phase 1 sends her tap through the Oracle join. Phases 2 and 3 read the Customer 360 document. Oracle CPU comes from the load generator. The primary comes from <code>replSetGetStatus</code>. Each member's vote and priority come from <code>replSetGetConfig</code>. The fourth node joins with votes 0 and priority 0: the voters stay an odd three, and it adds read capacity without changing an election. The outbox count is the same one the failure panel uses. CDC lights up only when the projector has applied a batch in the last few seconds.</p>
+        <p>This drawing is <code>GET /api/architecture</code>. Phase 1 sends her tap through the Oracle join. Phases 2 and 3 read the Customer 360 document. Oracle CPU is a share of the cores this container may use, read from the container's own stats. The primary comes from <code>replSetGetStatus</code>. Each member's vote and priority come from <code>replSetGetConfig</code>. The fourth node joins with votes 0 and priority 0: the voters stay an odd three, and it adds read capacity without changing an election. The outbox count is the same one the failure panel uses. CDC lights up only when the projector has applied a batch in the last few seconds.</p>
       </aside>
       <article class="sheet arch-sheet">
         <header>
@@ -296,44 +296,32 @@
 
     <section id="panel-peak" class="panel" data-panel="peak" hidden>
       <div class="why">
-        <p><strong>Why an ODL</strong> Promo-night reads move off the system of record, so the legacy estate keeps its headroom.</p>
-        <p><strong>Why MongoDB</strong> The same lookup is one document. The spike can land here instead of on the 8-join.</p>
+        <p><strong>Why an ODL</strong> CDC fills the operational data layer beside Oracle. The question for a proof of value is whether that changes Oracle.</p>
+        <p><strong>Why MongoDB</strong> A fourth member can join read-only, with no vote, so the voters stay an odd three.</p>
       </div>
       <aside class="hood">
         <h2>Under the hood</h2>
-        <p>The load generator runs the same customer lookup the legacy screen runs: the 8-join on Oracle, or one <code>find</code> on Customer 360. Oracle CPU is a share of the cores the container may use, so 100 is all of them. This container has no CPU cap, so that is every core on the machine. Switching the spike stops new Oracle reads. It does not stop the answers. RAC can absorb a spike like this. Standing it up is a project, not a Friday afternoon.</p>
+        <p>Oracle CPU is a share of the cores the container may use, so 100 is all of them. This container has no CPU cap, so that is every core on the machine. The CDC card reads that share, redo from <code>v$sysstat</code>, and one run of the lifted app's join. RAC can absorb a busy night. Standing it up is a project, not a Friday afternoon.</p>
       </aside>
       <article class="sheet peak">
         <header>
-          <h2>Promo night</h2>
-          <p class="hint" id="load-caption">Same customer lookup, aimed wherever you point it. Oracle RAC could absorb this too. It would not be ready by Friday.</p>
+          <h2>Capacity</h2>
+          <p class="hint" id="load-caption">Oracle stays the system of record. These readings are from this machine. Nothing is projected.</p>
         </header>
-        <div class="peak-actions">
-          <button type="button" id="btn-spike">Start the spike</button>
-          <button type="button" id="btn-target" class="ghost">Serve this spike from the ODL</button>
-          <button type="button" id="btn-scale" class="ghost">Add a node</button>
-        </div>
-        <div class="stats" id="load-stats">
-          <div><span id="stat-cpu">–</span><small id="stat-cpu-note">Oracle CPU</small></div>
-          <div><span id="stat-ora-ms">–</span><small>Oracle latency</small></div>
-          <div><span id="stat-ora-ops">–</span><small>Oracle reads / s</small></div>
-          <div><span id="stat-odl-ms">–</span><small>ODL latency</small></div>
-          <div><span id="stat-odl-ops">–</span><small>ODL reads / s</small></div>
-        </div>
-        <svg id="load-chart" viewBox="0 0 640 170" role="img" aria-label="Oracle CPU and read throughput"></svg>
-        <p class="legend"><i class="swatch cpu"></i> Oracle CPU, 100 is every core this container may use <i class="swatch ops"></i> Reads per second on the side serving the spike</p>
-        <p id="scale-note" class="hint">Adding a node adds a read-only member with no vote. The voters stay mongo1, mongo2, and mongo3, an odd number, so the new node adds read capacity and cannot be elected. It does not split the data. Sharding, which does, is the Atlas story.</p>
-        <p id="node-reads" class="odl-status"></p>
         <article class="legacy-card" id="capacity-card">
-          <h3>Oracle capacity freed</h3>
-          <p id="capacity-body" class="hint">Oracle capacity freed appears after the spike has run on Oracle and on the ODL. Both numbers are a share of the cores this container may use. Nothing is projected.</p>
+          <h3>Oracle CPU</h3>
+          <p id="capacity-body" class="hint">Oracle CPU is a share of the cores this container may use. 100 is all of them.</p>
         </article>
         <article class="legacy-card" id="cdc-impact-card">
           <h3>CDC impact on Oracle</h3>
-          <p class="hint">Same load, once with CDC running and once with CDC paused. The proof of value has to show there is no effect on the limits you set for Oracle. These are this run's readings. Nothing is projected.</p>
+          <p class="hint">The same window, once with CDC running and once with CDC paused. The proof of value has to show there is no effect on the limits you set for Oracle. These are this run's readings. Nothing is projected.</p>
           <button type="button" id="btn-cdc-impact">Measure CDC running and paused</button>
           <p id="cdc-impact-body" class="hint"></p>
         </article>
+        <div class="peak-actions">
+          <button type="button" id="btn-scale" class="ghost">Add a node</button>
+        </div>
+        <p id="scale-note" class="hint">Adding a node adds a read-only member with no vote. The voters stay mongo1, mongo2, and mongo3, an odd number, so the new node adds read capacity and cannot be elected. It does not split the data. Sharding, which does, is the Atlas story.</p>
       </article>
     </section>
 

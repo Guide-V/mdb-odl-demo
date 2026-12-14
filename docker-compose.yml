@@ -307,7 +307,6 @@ services:
       CPDB_PASSWORD: ${CPDB_PASSWORD:-Cpdb26ai}
       PORT: "3000"
       PUBLIC_DIR: /opt/odl/public
-      LOADGEN_URL: http://loadgen:3001
     volumes:
       - ./odl/src:/opt/odl/src:ro
       - ./odl/public:/opt/odl/public:ro
@@ -328,28 +327,6 @@ services:
     volumes:
       - ./odl/src:/opt/odl/src:ro
     mem_limit: 384m
-    depends_on:
-      mongo-init:
-        condition: service_completed_successfully
-    restart: unless-stopped
-
-  # Promo-night reads. Skip with `./scripts/demo.sh up --lite`.
-  loadgen:
-    profiles: ["load"]
-    image: telco-odl-init:local
-    command: ["node", "src/loadgen.js"]
-    mem_limit: 256m
-    environment:
-      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-admin}@mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0&authSource=admin
-      ORACLE_CONNECT_STRING: oracle:1521/FREEPDB1
-      CPDB_PASSWORD: ${CPDB_PASSWORD:-Cpdb26ai}
-      SEED_ACCOUNTS: ${SEED_ACCOUNTS:-20000}
-      LOAD_CONCURRENCY: ${LOAD_CONCURRENCY:-8}
-      ORACLE_CONTAINER: ${ORACLE_CONTAINER:-telco-odl-oracle}
-      LOAD_PORT: "3001"
-    volumes:
-      - ./odl/src:/opt/odl/src:ro
-      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       mongo-init:
         condition: service_completed_successfully

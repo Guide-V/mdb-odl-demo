@@ -187,7 +187,7 @@ function paint(view) {
   const direct = view.edges.direct || { flowing: false, ms: null };
   setFlow("phoneRead", show.phoneRead && phone.flowing);
   setFlow("agentRead", show.agentRead && agent.flowing);
-  setFlow("read", show.read && (phone.flowing || agent.flowing || (view.load.running && view.load.target === "odl")));
+  setFlow("read", show.read && (phone.flowing || agent.flowing));
   setFlow("search", show.search && view.edges.search.lit, view.edges.search.lit ? "lit" : "");
   setFlow("cdc", show.cdc && view.edges.cdc.flowing);
   setFlow("writeback", false, show.writeback && view.edges.writeback.tone === "waiting" ? "waiting" : "");
@@ -241,7 +241,7 @@ function paint(view) {
   const cpu = view.oracle.cpu == null ? "" : `${view.oracle.cpu}% CPU`;
   const phase = view.oracle.phase === "down"
     ? "Down · still the system of record"
-    : (view.oracle.phase === "starting" ? "Opening" : (view.oracle.hot ? "Serving the spike" : "Up"));
+    : (view.oracle.phase === "starting" ? "Opening" : "Up");
   setText("#node-oracle [data-extra]", [phase, cpu].filter(Boolean).join(" · "));
   const ftpAge = view.legacy?.ftp?.ageMs;
   setText("#node-ftp [data-extra]", show.ftp && ftpAge != null ? (ftpAge >= 8 * 3600000 && ftpAge < 36 * 3600000 ? "last night" : `${Math.round(ftpAge / 1000)}s`) : "");
@@ -278,10 +278,7 @@ function paint(view) {
     const mine = view.readPaths?.mytelco === "mongo" ? "MongoDB" : "Oracle";
     const desk = view.readPaths?.agent === "mongo" ? "MongoDB" : "Oracle";
     status = `Maintenance window. MyTelco is on ${mine}. The call centre is on ${desk}. A channel left on Oracle cannot reach the database. A channel flipped to MongoDB keeps home, the bill, the balance, the lines, and search. Purchases pause: there is no outbox yet. At a real cutover, CDC is re-pointed to the new 26ai.`;
-  } else if (view.oracle.hot && view.topology === "1") status = "Her tap is the Oracle join, until that channel is flipped. The spike is on that same database.";
-  else if (view.oracle.hot) status = "Oracle is serving the spike. Her read is on the path this phase draws.";
-  else if (show.writeback && oracleDown) status = "Oracle is down. Waiting writes are in the outbox, not lost.";
-  else if (!view.load.enabled && view.topology === "3") status = "Lite mode leaves the spike off. The phone and the outbox still run.";
+  } else if (show.writeback && oracleDown) status = "Oracle is down. Waiting writes are in the outbox, not lost.";
   const caption = document.getElementById("arch-caption");
   if (caption) caption.textContent = [view.caption, status].filter(Boolean).join(" ");
   for (const button of document.querySelectorAll("[data-phase]")) {
