@@ -119,6 +119,22 @@ cp .env.example .env          # optional: change SEED_ACCOUNTS (default 20 000 c
 
 ---
 
+## Guide mode
+
+Guide mode is for the person presenting. It is off until they turn it on, so the screen the customer sees is unchanged.
+
+Turn it on with the **Guide** button, the **G** key, or by opening the UI as `http://localhost:3000/?guide=1`. **Esc** hides it. **→** and **←**, or Next and Back, move through the steps. **R** starts again at her morning.
+
+The step list is `odl/public/guide-steps.js`. Each step names the control to use, one line to say, and, for a command that runs outside the browser, the exact command:
+
+* `./scripts/demo.sh oracle-down` and `./scripts/demo.sh oracle-up` are the Oracle maintenance window.
+* `make kill-primary` stops the current MongoDB primary.
+* `make add-node` adds mongo4, read-only, with no vote.
+
+A step moves on when that control is used, or when the screen changes because the command finished. The coach card stays off the highlighted control and off the numbers on the page. Oracle stays the system of record. CPU on the talk track is the 0–100 share.
+
+---
+
 ## Run of show (≈ 15 min)
 
 The click-by-click script is `docs/demo-script.md`. The room watches อัง's phone. The right-hand panel shows why that experience held.

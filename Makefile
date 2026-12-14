@@ -8,16 +8,18 @@ ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 DEMO := $(ROOT)/scripts/demo.sh
 LITE ?= 0
 
-.PHONY: help up-local down reset status smoke
+.PHONY: help up-local down reset status smoke kill-primary add-node
 
 help:
 	@printf '%s\n' \
-		'make up-local   Start a ready-to-demo stack. LITE=1 skips the promo-night load generator.' \
-		'make down       Stop the stack and keep the data.' \
-		'make reset      Stop the stack and delete the data volumes.' \
-		'make status     Containers, Oracle, connectors, and row counts.' \
-		'make smoke      Run scripts/smoke-test.sh.' \
-		'make help       Show this list.'
+		'make up-local      Start a ready-to-demo stack. LITE=1 skips the promo-night load generator.' \
+		'make down          Stop the stack and keep the data.' \
+		'make reset         Stop the stack and delete the data volumes.' \
+		'make status        Containers, Oracle, connectors, and row counts.' \
+		'make smoke         Run scripts/smoke-test.sh.' \
+		'make kill-primary  Stop the current MongoDB primary and let the set elect another.' \
+		'make add-node      Add mongo4 as a read-only member with no vote.' \
+		'make help          Show this list.'
 
 up-local:
 	@$(DEMO) check
@@ -47,6 +49,14 @@ reset:
 
 status:
 	@$(DEMO) status
+
+kill-primary:
+	@curl -sf -X POST "http://127.0.0.1:$${ODL_PORT:-3000}/api/drills/kill-primary" >/dev/null
+	@echo "Primary stopped. The election timer is on When things fail."
+
+add-node:
+	@curl -sf -X POST "http://127.0.0.1:$${ODL_PORT:-3000}/api/scale/node"
+	@echo
 
 smoke:
 	@$(ROOT)/scripts/smoke-test.sh
