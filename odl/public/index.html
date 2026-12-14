@@ -297,11 +297,11 @@
     <section id="panel-peak" class="panel" data-panel="peak" hidden>
       <div class="why">
         <p><strong>Why an ODL</strong> Promo-night reads move off the system of record, so the legacy estate keeps its headroom.</p>
-        <p><strong>Why MongoDB</strong> The same lookup is one document. The spike can land here instead of on the 8-join.</p>
+        <p><strong>Why MongoDB</strong> The reads leave Oracle's cores. Eight lookups in flight spread across the secondaries when a node is added.</p>
       </div>
       <aside class="hood">
         <h2>Under the hood</h2>
-        <p>The load generator runs the same customer lookup the legacy screen runs: the 8-join on Oracle, or one <code>find</code> on Customer 360. Oracle CPU is a share of the cores the container may use, so 100 is all of them. This container has no CPU cap, so that is every core on the machine. Switching the spike stops new Oracle reads. It does not stop the answers. RAC can absorb a spike like this. Standing it up is a project, not a Friday afternoon.</p>
+        <p>The load generator runs the 8-join on Oracle, or one <code>find</code> by customer id on mongod. Oracle CPU is a share of the cores the container may use, so 100 is all of them. This container has no CPU cap, so that is every core on the machine. The small p50 figures are that same client's round trip. RAC can absorb a spike like this. Standing it up is a project, not a Friday afternoon.</p>
       </aside>
       <article class="sheet peak">
         <header>
@@ -313,16 +313,18 @@
           <button type="button" id="btn-target" class="ghost">Serve this spike from the ODL</button>
           <button type="button" id="btn-scale" class="ghost">Add a node</button>
         </div>
-        <div class="stats" id="load-stats">
+        <div class="stats stats-lead" id="load-stats">
           <div><span id="stat-cpu">–</span><small id="stat-cpu-note">Oracle CPU</small></div>
-          <div><span id="stat-ora-ms">–</span><small id="stat-ora-note">Oracle p50, end to end</small></div>
-          <div><span id="stat-ora-ops">–</span><small>Oracle reads / s</small></div>
-          <div><span id="stat-odl-ms">–</span><small id="stat-odl-note">ODL p50, end to end</small></div>
           <div><span id="stat-odl-ops">–</span><small>ODL reads / s</small></div>
+          <div><span id="stat-ora-ops">–</span><small>Oracle reads / s</small></div>
+        </div>
+        <div class="stats stats-latency">
+          <div><span id="stat-ora-ms">–</span><small id="stat-ora-note">Oracle p50, end to end</small></div>
+          <div><span id="stat-odl-ms">–</span><small id="stat-odl-note">ODL p50, end to end</small></div>
         </div>
         <svg id="load-chart" viewBox="0 0 640 170" role="img" aria-label="Oracle CPU and read throughput"></svg>
         <p class="legend"><i class="swatch cpu"></i> Oracle CPU, 100 is every core this container may use <i class="swatch ops"></i> Reads per second on the side serving the spike</p>
-        <p class="hint" id="latency-note">Both latencies are the load generator's own round trip, p50 of that second, with the same number of lookups in flight. Oracle runs the 8-join. The ODL runs one find by customer id on mongod. A side that is not serving shows its last second.</p>
+        <p class="hint" id="latency-note">End-to-end p50 from the load generator, the same client and the same lookups in flight. A side that is not serving shows its last second. The limit is one you agree with the customer up front.</p>
         <p id="scale-note" class="hint">Adding a node adds a read-only member with no vote. The voters stay mongo1, mongo2, and mongo3, an odd number, so the new node adds read capacity and cannot be elected. It does not split the data. Sharding, which does, is the Atlas story.</p>
         <p id="node-reads" class="odl-status"></p>
         <article class="legacy-card" id="capacity-card">

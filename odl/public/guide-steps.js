@@ -99,7 +99,7 @@ export const GUIDE_STEPS = [
     ensurePhase: "1",
     target: "#btn-spike",
     click: "Start the spike",
-    say: "The spike stays on Oracle. CPU is a share of the cores this container may use, from 0 to 100. Capacity freed, on the card below, is that share minus the same spike on the ODL.",
+    say: "Start the spike on Oracle. The big number is Oracle CPU, a share of the cores this container may use, from 0 to 100. Move the spike to the ODL and that share falls. The small p50 figures are the same client's round trip.",
     live: "#capacity-body",
   },
   {

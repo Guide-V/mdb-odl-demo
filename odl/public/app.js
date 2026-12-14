@@ -501,9 +501,9 @@ function paintLoad(body) {
   if (!loadUi.enabled) {
     $("load-caption").textContent = body.message || "Lite mode is on, so the spike is not running.";
   } else if (loadUi.running && loadUi.target === "odl") {
-    $("load-caption").textContent = "The spike is on the ODL. Oracle's CPU should fall. The answers did not stop.";
+    $("load-caption").textContent = "The spike is on the ODL. Oracle CPU is the share of cores this container may use. The reads are one find by customer id.";
   } else if (loadUi.running) {
-    $("load-caption").textContent = "The spike is on Oracle. This is the 8-join, once per lookup.";
+    $("load-caption").textContent = "The spike is on Oracle, the 8-join. Move it to the ODL and watch this CPU share.";
   }
   const latestNodes = latest.nodes || {};
   const nodeText = Object.entries(latestNodes)
