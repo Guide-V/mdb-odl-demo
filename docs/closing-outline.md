@@ -14,7 +14,7 @@ A telco can move one channel at a time. Oracle CustomerProfileDB stays the syste
 - A nightly batch exports a file to FTP.
 - Ten to twenty legacy apps read that file.
 - RAC and Data Guard can scale Oracle and fail it over. Both are real.
-- The pain is cost, complexity, and how long that takes before a promo night or a new channel.
+- The pain is cost, complexity, and how long that takes before the next campaign or a new channel.
 
 ## 3. Three phases
 
@@ -35,7 +35,7 @@ A telco can move one channel at a time. Oracle CustomerProfileDB stays the syste
 
 - No channel has to leave Oracle for the lift to finish.
 - The nightly file is still there for the apps that have not moved.
-- RAC would absorb a promo night. It would not be ready by Friday.
+- RAC would absorb a busy night. It would not be ready by Friday.
 - The proof of value measures CDC's effect on Oracle against limits the customer sets.
 
 ## 6. Phase 2, when a read path is ready
@@ -79,7 +79,7 @@ Watch อัง's phone.
 - Phase 1: both switches on Oracle, last night's file, CDC quiet beside them.
 - The maintenance window: Oracle path cannot reach the database. Flip MyTelco to MongoDB and the reads stay. A purchase pauses. Flip it back.
 - CDC impact: the same load, CDC running and CDC paused. CPU, redo per minute, and the join. Running minus paused.
-- Oracle capacity freed: spike on Oracle minus spike on the ODL, as a share of the cores the container may use.
+- Oracle CPU: the live share of the cores the container may use. 100 is all of them.
 - Phase 2: the SQL query. Phase 3: an add-on while Oracle is down, 0 lost, a fourth read-only member.
 
 ## 9. Measured numbers
@@ -108,6 +108,6 @@ Measured on a laptop demo. Not a production benchmark.
 No threshold on this slide. Agree the gates with the customer before week 1.
 
 - Weeks 1–2. CDC on the CPDB tables into `customer360` in staging. No reads switched.
-- Week 3. Replay a promo-night read load. Measure CDC's impact on Oracle, and read latency from Oracle and from the ODL.
+- Week 3. Measure CDC's impact on Oracle: CPU, redo, and the lifted app's join, running and paused.
 - Week 4. Flip one read path, the call centre or one billing report on the SQL Interface. Rehearse a maintenance window. Flip the path back.
 - Read the laptop numbers as a shape of the work. The decision uses the numbers from those four weeks.

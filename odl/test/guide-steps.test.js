@@ -16,7 +16,6 @@ const ORDER = [
   "window-on",
   "restore",
   "cdc",
-  "spike",
   "phase-2",
   "billing",
   "kill-primary",
@@ -65,7 +64,7 @@ test("the talk track stays fair and does not invent a figure", () => {
   const spoken = GUIDE_STEPS.map((step) => `${step.click} ${step.say} ${step.command || ""}`).join("\n");
   assert.equal(/duality|true cache|vector search|mongodb-compatible/i.test(spoken), false);
   assert.match(GUIDE_STEPS.find((step) => step.id === "node").say, /read-only, with no vote/);
-  assert.match(GUIDE_STEPS.find((step) => step.id === "spike").say, /0 to 100/);
+  assert.match(GUIDE_STEPS.find((step) => step.id === "cdc").say, /0 to 100/);
   assert.equal(/\b\d+(\.\d+)?\s*(ms|%|points)\b/.test(spoken), false);
 });
 

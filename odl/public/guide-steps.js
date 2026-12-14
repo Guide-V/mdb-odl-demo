@@ -89,18 +89,8 @@ export const GUIDE_STEPS = [
     ensurePhase: "1",
     target: "#btn-cdc-impact",
     click: "Press Measure CDC running and paused",
-    say: "Same load, CDC running then paused. Read the CPU, the redo, and the join. The card does not project.",
+    say: "CDC running, then paused. Oracle CPU is a share of the cores this container may use, from 0 to 100. Read the redo and the join. The card does not project.",
     live: "#cdc-impact-body",
-  },
-  {
-    id: "spike",
-    beat: 1,
-    panel: "peak",
-    ensurePhase: "1",
-    target: "#btn-spike",
-    click: "Start the spike",
-    say: "The spike stays on Oracle. CPU is a share of the cores this container may use, from 0 to 100. Capacity freed, on the card below, is that share minus the same spike on the ODL.",
-    live: "#capacity-body",
   },
   {
     id: "phase-2",
@@ -170,11 +160,6 @@ export const GUIDE_STEPS = [
 
 // Rects the coach card must leave uncovered, besides the highlighted element.
 export const KEY_NUMBERS = [
-  "#stat-cpu",
-  "#stat-ora-ms",
-  "#stat-ora-ops",
-  "#stat-odl-ms",
-  "#stat-odl-ops",
   "#election-timer",
   "#orders-lost",
   "#capacity-body",

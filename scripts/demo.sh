@@ -53,7 +53,7 @@ usage() {
 Usage: ./scripts/demo.sh <command>
 
   up       Build and start the stack, then wait for the Oracle seed and the CDC snapshot
-           ./scripts/demo.sh up --lite   skips the promo-night load generator
+           ./scripts/demo.sh up --lite   starts the same stack
   check    Docker is running, has about 10 GB, and the demo ports are free or already ours
   pull-oracle
            On Apple Silicon, pull the arm64 Oracle image. Elsewhere, pull the native image
@@ -350,10 +350,9 @@ cmd_up() {
   ensure_sql_tools
   local -a args=(up -d --build)
   if [ "${lite}" = "1" ]; then
-    echo "Lite mode: starting without the load generator."
+    echo "Starting the telco ODL stack."
   else
-    echo "Starting the telco ODL stack, including the promo-night load generator."
-    args=(--profile load up -d --build)
+    echo "Starting the telco ODL stack."
   fi
   if ! compose "${args[@]}"; then
     echo "First start did not settle. Trying once more."
@@ -628,7 +627,6 @@ if (next.length === cfg.members.length) {
   esac
   mongo_eval 'const result = db.getSiblingDB("telco_odl").outbox.deleteMany({}); print("outbox deleted " + result.deletedCount);'
   local base="http://127.0.0.1:${ODL_PORT:-3000}"
-  curl -sf -X POST -H "content-type: application/json" -d '{"running":false,"target":"odl"}' "${base}/api/load" >/dev/null || true
   curl -sf -X POST -H "content-type: application/json" -d '{"phase":"live"}' "${base}/api/architecture/phase" >/dev/null || true
   echo "Demo start: three voting members, no mongo4, outbox empty, Oracle up, Live."
 }

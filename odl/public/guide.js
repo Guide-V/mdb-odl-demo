@@ -115,7 +115,7 @@ function liveLine(current) {
   }
   const node = document.querySelector(current.live);
   const text = (node?.textContent || "").replace(/\s+/g, " ").trim();
-  const useful = text && text !== "–" && text !== "0" && !text.startsWith("Oracle capacity freed appears");
+  const useful = text && text !== "–" && text !== "0" && !text.startsWith("Oracle CPU is a share");
   slot.hidden = !useful;
   slot.textContent = useful ? text : "";
 }

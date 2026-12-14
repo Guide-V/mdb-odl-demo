@@ -41,21 +41,20 @@ test("a recent phone read flows and an old one does not", () => {
   assert.equal(stale.edges.phoneRead.ms, null);
 });
 
-test("Oracle heats only while the spike is actually on Oracle", () => {
+test("Oracle heats when its CPU share is high", () => {
   const hot = base({
-    load: { enabled: true, running: true, target: "oracle", latest: { oracleCpu: 138.5 } },
+    load: { latest: { oracleCpu: 36, oracleCores: 4 } },
   });
   assert.equal(hot.oracle.hot, true);
-  assert.equal(hot.oracle.cpu, 138.5);
+  assert.equal(hot.oracle.cpu, 36);
+  assert.equal(hot.oracle.cores, 4);
   assert.equal(hot.oracle.role, "system of record");
-  const moved = base({
-    load: { enabled: true, running: true, target: "odl", latest: { oracleCpu: 140 } },
+  const quiet = base({
+    load: { latest: { oracleCpu: 4, oracleCores: 4 } },
   });
-  assert.equal(moved.oracle.hot, false);
-  const lite = base({
-    load: { enabled: false, running: false, target: "oracle", latest: { oracleCpu: 90 } },
-  });
-  assert.equal(lite.oracle.hot, false);
+  assert.equal(quiet.oracle.hot, false);
+  const missing = base({ load: { latest: {} } });
+  assert.equal(missing.oracle.hot, false);
 });
 
 test("a lost primary is marked down and the election time is kept", () => {

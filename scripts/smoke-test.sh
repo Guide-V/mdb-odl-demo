@@ -289,36 +289,6 @@ jq -e --arg id "$account_id" '.oracleRows.account[0].ROW_ID == $id and .oracleRo
 echo "ok: outbox merged and CDC captured $account_id"
 require_search "ควัน" "ควัน" "search finds the CDC-synced customer"
 
-echo "== peak night =="
-load="$(curl -sf "$BASE/api/load" || echo '{"enabled":false}')"
-if [[ "$(jq -r '.enabled // false' <<<"$load")" != "true" ]]; then
-  echo "ok: lite mode, load generator skipped"
-else
-  curl -sf -X POST -H "content-type: application/json" \
-    -d '{"running":true,"target":"oracle"}' "$BASE/api/load" >/dev/null
-  oracle_ops=0
-  for _ in $(seq 1 25); do
-    oracle_ops="$(curl -sf "$BASE/api/load" | jq -r '.latest.oracleOps // 0')"
-    [[ "${oracle_ops}" -gt 0 ]] && break
-    sleep 0.4
-  done
-  [[ "${oracle_ops}" -gt 0 ]] || fail "Oracle spike produced no reads"
-  curl -sf -X POST -H "content-type: application/json" \
-    -d '{"running":true,"target":"odl"}' "$BASE/api/load" >/dev/null
-  odl_ops=0
-  oracle_after=1
-  for _ in $(seq 1 25); do
-    read -r odl_ops oracle_after < <(curl -sf "$BASE/api/load" | jq -r '"\(.latest.odlOps // 0) \(.latest.oracleOps // 0)"')
-    [[ "${odl_ops}" -gt 0 && "${oracle_after}" -eq 0 ]] && break
-    sleep 0.4
-  done
-  [[ "${odl_ops}" -gt 0 ]] || fail "ODL spike produced no reads"
-  [[ "${oracle_after}" -eq 0 ]] || fail "Oracle was still serving ${oracle_after} reads/s after the switch"
-  curl -sf -X POST -H "content-type: application/json" \
-    -d '{"running":false,"target":"odl"}' "$BASE/api/load" >/dev/null
-  echo "ok: spike moved from Oracle (${oracle_ops}/s) to the ODL (${odl_ops}/s)"
-fi
-
 status="$(code_of POST /customer-account/v3/customer/accounts \
   "{\"activity\":\"Prospect\",\"idCardNum\":\"$NID\",\"firstName\":\"ควัน\",\"lastName\":\"ทดสอบ\",\"houseNo\":\"1/1\",\"zipcode\":\"10330\"}")"
 [[ "$status" == "422" ]] || fail "duplicate returned $status"
@@ -331,7 +301,6 @@ curl -sf -X POST "$BASE/api/scale/node" >"$WORK/scale.json" || fail "could not m
   || fail "mongo4 config before the election: $(cat "$WORK/scale.json")"
 [[ "$(jq -r '.state' "$WORK/scale.json")" == "SECONDARY" ]] \
   || fail "mongo4 was $(jq -r '.state' "$WORK/scale.json") before the election"
-curl -sf -X POST -H "content-type: application/json" -d '{"running":false,"target":"odl"}' "$BASE/api/load" >/dev/null || true
 curl -sf -X POST "$BASE/api/drills/kill-primary" >/dev/null || fail "kill primary failed"
 election=""
 for _ in $(seq 1 50); do
@@ -459,7 +428,6 @@ curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
 jq -e '.members[] | select(.id == "mongo4" and .votes == 0 and .priority == 0 and .readOnly == true and .state == "SECONDARY" and .primary == false)' "$WORK/arch.json" >/dev/null \
   || fail "architecture mongo4 is $(jq -c '.members' "$WORK/arch.json")"
 echo "ok: architecture shows mongo4 read-only with no vote"
-curl -sf -X POST -H "content-type: application/json" -d '{"running":false,"target":"odl"}' "$BASE/api/load" >/dev/null || true
 curl -sf -X POST "$BASE/api/drills/kill-primary" >/dev/null || fail "kill primary after mongo4 failed"
 fourth_election=""
 for _ in $(seq 1 50); do

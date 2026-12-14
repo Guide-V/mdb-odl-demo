@@ -436,118 +436,20 @@ $("btn-again").addEventListener("click", () => {
 
 $("btn-fresh").addEventListener("click", freshId);
 
-const loadUi = { running: false, target: "oracle", enabled: true };
-let loadGen = 0;
-
-function fmt(value, suffix) {
-  if (value == null || Number.isNaN(value)) return "–";
-  return `${value}${suffix || ""}`;
-}
-
-function drawChart(samples) {
-  const svg = $("load-chart");
-  if (!svg) return;
-  const width = 640;
-  const height = 170;
-  const pad = 12;
-  const list = samples.length ? samples : [{ oracleCpu: 0, oracleOps: 0, odlOps: 0, target: "oracle" }];
-  const cpuMax = Math.max(40, ...list.map((sample) => sample.oracleCpu || 0));
-  const opsMax = Math.max(5, ...list.map((sample) => Math.max(sample.oracleOps || 0, sample.odlOps || 0)));
-  const x = (index) => pad + (list.length < 2 ? 0 : (index / (list.length - 1)) * (width - pad * 2));
-  const yOf = (value, max) => height - pad - (value / max) * (height - pad * 2);
-  const path = (pick, max) => list.map((sample, index) => {
-    const cmd = index === 0 ? "M" : "L";
-    return `${cmd}${x(index).toFixed(1)},${yOf(pick(sample) || 0, max).toFixed(1)}`;
-  }).join(" ");
-  const cpu = path((sample) => sample.oracleCpu, cpuMax);
-  const ops = path((sample) => (sample.target === "odl" ? sample.odlOps : sample.oracleOps), opsMax);
-  svg.replaceChildren();
-  for (const [d, name] of [[cpu, "cpu"], [ops, "ops"]]) {
-    const node = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    node.setAttribute("d", d);
-    node.setAttribute("class", name);
-    svg.append(node);
-  }
-}
-
-function paintLoad(body) {
-  loadUi.enabled = body.enabled !== false;
-  loadUi.running = Boolean(body.running);
-  loadUi.target = body.target || "oracle";
-  const latest = body.latest || {};
-  $("stat-cpu").textContent = fmt(latest.oracleCpu, "%");
-  const cores = latest.oracleCores;
-  if ($("stat-cpu-note")) {
-    $("stat-cpu-note").textContent = cores ? `of ${cores} cores allowed` : "Oracle CPU";
-  }
-  $("stat-ora-ms").textContent = fmt(latest.oracleLatencyMs, " ms");
-  $("stat-ora-ops").textContent = fmt(latest.oracleOps);
-  $("stat-odl-ms").textContent = fmt(latest.odlLatencyMs, " ms");
-  $("stat-odl-ops").textContent = fmt(latest.odlOps);
-  $("btn-spike").textContent = loadUi.running ? "Stop the spike" : "Start the spike";
-  $("btn-target").textContent = loadUi.target === "odl"
-    ? "Serve this spike from Oracle"
-    : "Serve this spike from the ODL";
-  if (!loadUi.enabled) {
-    $("load-caption").textContent = body.message || "Lite mode is on, so the spike is not running.";
-  } else if (loadUi.running && loadUi.target === "odl") {
-    $("load-caption").textContent = "The spike is on the ODL. Oracle's CPU should fall. The answers did not stop.";
-  } else if (loadUi.running) {
-    $("load-caption").textContent = "The spike is on Oracle. This is the 8-join, once per lookup.";
-  }
-  const latestNodes = latest.nodes || {};
-  const nodeText = Object.entries(latestNodes)
-    .map(([host, ops]) => {
-      const name = host.split(":")[0];
-      return `${name === "mongo4" ? "mongo4 read-only, no vote" : name} ${ops}/s`;
-    })
-    .join(" · ");
-  $("node-reads").textContent = nodeText
-    ? `${body.spread || latest.spread ? "Reads spread across secondaries" : "Reads pinned to one secondary"}: ${nodeText}`
-    : "";
-  const capacity = body.capacity || {};
-  const capacityBody = $("capacity-body");
-  if (capacityBody) {
-    const coreNote = cores ? ` Each figure is a share of the ${cores} cores this container may use.` : "";
-    capacityBody.textContent = capacity.ready
-      ? `Spike on Oracle: ${capacity.onOracle}% CPU. Spike on the ODL: ${capacity.onOdl}% CPU. Difference on this run: ${capacity.points} percentage points.${coreNote}`
-      : "Oracle capacity freed appears after the spike has run on Oracle and on the ODL. Both numbers are a share of the cores this container may use. Nothing is projected.";
-  }
-  drawChart(body.samples || []);
-}
-
-async function refreshLoad() {
-  const gen = ++loadGen;
+async function paintCapacity() {
   try {
-    const body = await getJson("/api/load");
-    if (gen !== loadGen) return;
-    paintLoad(body);
-  } catch (error) {
-    if (gen === loadGen) $("load-caption").textContent = error.message;
+    const view = await getJson("/api/architecture");
+    const cpu = view.oracle?.cpu;
+    const cores = view.oracle?.cores;
+    const body = $("capacity-body");
+    if (!body) return;
+    body.textContent = cpu == null
+      ? "Oracle CPU is a share of the cores this container may use. 100 is all of them."
+      : `Oracle is at ${cpu}%${cores ? ` of ${cores} cores allowed` : ""}. 100 is all of them.`;
+  } catch {
+    // The next poll tries again.
   }
 }
-
-async function postLoad(body) {
-  const gen = ++loadGen;
-  const response = await fetch("/api/load", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const payload = await response.json();
-  if (gen !== loadGen) return;
-  paintLoad(payload);
-}
-
-$("btn-spike").addEventListener("click", () => {
-  if (!loadUi.enabled) return;
-  postLoad({ running: !loadUi.running, target: loadUi.target });
-});
-
-$("btn-target").addEventListener("click", () => {
-  if (!loadUi.enabled) return;
-  postLoad({ running: true, target: loadUi.target === "odl" ? "oracle" : "odl" });
-});
 
 $("btn-scale").addEventListener("click", async () => {
   $("scale-note").textContent = "Starting a fourth MongoDB node and waiting for it to join…";
@@ -561,10 +463,10 @@ $("btn-scale").addEventListener("click", async () => {
   $("scale-note").textContent = quiet
     ? `${body.host} is ${body.state}. Read-only, no vote. The voters stay an odd number, so this node adds read capacity and cannot be elected. This is not sharding.`
     : `${body.host} is ${body.state}. Reads now spread across secondaries. This is not sharding. The data is still one copy. Sharding is the Atlas story.`;
-  refreshLoad();
 });
 
-setInterval(refreshLoad, 1000);
+paintCapacity();
+setInterval(paintCapacity, 2000);
 
 const drillUi = { mongo: { phase: "idle" }, oracle: { phase: "unknown" } };
 
