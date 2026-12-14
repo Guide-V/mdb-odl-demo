@@ -12,7 +12,7 @@ LITE ?= 0
 
 help:
 	@printf '%s\n' \
-		'make up-local      Start a ready-to-demo stack. LITE=1 skips the promo-night load generator.' \
+		'make up-local      Start a ready-to-demo stack. LITE=1 starts the same stack.' \
 		'make down          Stop the stack and keep the data.' \
 		'make reset         Stop the stack and delete the data volumes.' \
 		'make status        Containers, Oracle, connectors, and row counts.' \

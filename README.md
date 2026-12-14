@@ -80,7 +80,7 @@ The **same** `buildCustomer360()` builds documents for both paths, so a customer
 
 ```bash
 make up-local                 # check the machine, start the stack, wait until a demo can begin
-LITE=1 make up-local          # same stack without the promo-night load generator
+LITE=1 make up-local          # same stack. The flag is accepted so older notes still work
 make status
 make smoke
 make down                     # stop, keep the data
@@ -104,7 +104,7 @@ The same start, written out:
 ```bash
 cp .env.example .env          # optional: change SEED_ACCOUNTS (default 20 000 customers ≈ 180k Oracle rows)
 ./scripts/demo.sh up          # build, start, wait for seed + CDC snapshot + projection
-./scripts/demo.sh up --lite   # same stack without the promo-night load generator
+./scripts/demo.sh up --lite   # same stack. The flag is accepted so older notes still work
 ./scripts/smoke-test.sh       # reads, purchases, both drills, the fourth node, and an offline read
 ```
 
@@ -139,7 +139,7 @@ A step moves on when that control is used, or when the screen changes because th
 
 The click-by-click script is `docs/demo-script.md`. The room watches อัง's phone. The right-hand panel shows why that experience held.
 
-**0 · Set the scene.** The legacy CRM runs on Oracle. RAC and Data Guard can scale it and fail it over. The pain is the cost, the specialist time, and how long that takes before a promo night. MyTelco is the new channel. CustomerProfileDB stays the system of record.
+**0 · Set the scene.** The legacy CRM runs on Oracle. RAC and Data Guard can scale it and fail it over. The pain is the cost, the specialist time, and how long that takes before the next campaign. MyTelco is the new channel. CustomerProfileDB stays the system of record.
 
 **1 · Her morning.** Home shows the plan, data and minutes left, the bill, and her lines, all from one Customer 360 read. Open the bill, the balance, and search `แพ็กเกจ` (`lucene.thai` on the catalog).
 
@@ -147,13 +147,13 @@ The click-by-click script is `docs/demo-script.md`. The room watches อัง's
 
 **3 · The three phases.** Open **Architecture**. Keys 1, 2, 3, and 0 (Live).
 
-Phase 1: the lifted app and every channel keep reading Oracle, same code, same JDBC driver. CDC fills the ODL beside them, and nothing reads it until a switch moves. MyTelco and the call centre each have a switch. It starts on Oracle. Flip one channel to MongoDB, then flip it back. The legacy billing report stays on last night's file. Oracle CPU on the diagram and on Peak night is a share of the cores the container may use. 100 is all of them. This container has no CPU cap, so that is every core on the machine.
+Phase 1: the lifted app and every channel keep reading Oracle, same code, same JDBC driver. CDC fills the ODL beside them, and nothing reads it until a switch moves. MyTelco and the call centre each have a switch. It starts on Oracle. Flip one channel to MongoDB, then flip it back. The legacy billing report stays on last night's file. Oracle CPU on the diagram and on Capacity is a share of the cores the container may use. 100 is all of them. This container has no CPU cap, so that is every core on the machine.
 
 **Oracle maintenance window**, in phase 1. With the switch on Oracle, MyTelco shows it cannot reach the database. Flip MyTelco to MongoDB. Home, the bill, the balance, the lines, the call centre, and Thai search stay up. A purchase pauses, because this phase has no outbox yet. Flip the switch back. The caption says that at a real cutover, CDC is re-pointed to the new 26ai.
 
-**CDC impact on Oracle**, on Peak night. The button measures the same load twice: CDC running, then CDC paused. It records Oracle CPU on the new scale, redo generated per minute, and the lifted app's query latency. The card shows both readings and the difference. The proof of value has to put those next to limits the customer sets. The card does not project.
+**CDC impact on Oracle**, on Capacity. The button measures two windows: CDC running, then CDC paused. It records Oracle CPU on the 0–100 scale, redo generated per minute, and one run of the lifted app's join. The card shows both readings and the difference. The proof of value has to put those next to limits the customer sets. The card does not project.
 
-**Oracle capacity freed** stays on the same panel. It is a different question: Oracle CPU with the spike on Oracle, minus Oracle CPU with the spike on the ODL, on the same 0–100 scale. It is not a repeat of the CDC card.
+**Oracle CPU** is the other card on that panel. It is the live share of the cores this container may use. 100 is all of them. It is not a repeat of the CDC card.
 
 Phase 2: the channels read the ODL. The billing report runs `SELECT name, accountId, accountNo, status FROM customer360 WHERE accountId = 'CA00000020'` through the MongoDB SQL Interface. The other legacy apps stay on the file. The lifted app does not change. MongoDB supports this SQL Interface for Tableau and Power BI. Treat it as the path for a reporting-style app, when that app is ready. The old BI Connector reached end of life in September 2026. This demo does not use it.
 
@@ -165,11 +165,11 @@ Phase 3: Y-loading. The outbox syncs writes back to Oracle. Legacy modules retir
 
 **6 · A tile with no release.** **Add eSIM / 5G add-on** on the document. A new tile appears on her phone. Oracle's tables do not change shape.
 
-**7 · Add a node.** On peak night, add a fourth MongoDB node as a read-only member with no vote (`votes: 0`, `priority: 0`). The voters stay three, an odd number, so the node adds read capacity and an election cannot choose it. Say that this is not sharding. She claims the promo again and is still fast.
+**7 · Add a node.** On Capacity, add a fourth MongoDB node as a read-only member with no vote (`votes: 0`, `priority: 0`). The voters stay three, an odd number, so the node adds read capacity and an election cannot choose it. Say that this is not sharding. She claims the promo again and is still fast.
 
 **8 · The path from here.** Phase 1 fills the ODL and leaves the reads on Oracle. Phase 2 moves a read path when that channel is ready. Phase 3 writes through the ODL, then retires one legacy module at a time. A second region is Data Guard or GoldenGate on one side and another replica set or Atlas global clusters on the other. This laptop is one region. The slide outline that matches this screen is `docs/closing-outline.md`.
 
-A four-week proof of value, if the room wants a next step. Weeks 1–2: CDC on the CPDB tables into `customer360` in staging, with no reads switched. Week 3: replay a promo-night read load and measure CDC's impact on Oracle, plus read latency from Oracle and from the ODL. Week 4: flip one read path, the call centre or one billing report on the SQL Interface, rehearse a maintenance window, then flip it back. The decision gate uses limits agreed with the customer up front. This page does not invent them.
+A four-week proof of value, if the room wants a next step. Weeks 1–2: CDC on the CPDB tables into `customer360` in staging, with no reads switched. Week 3: measure CDC's impact on Oracle, CPU, redo, and the lifted app's join, running and paused. Week 4: flip one read path, the call centre or one billing report on the SQL Interface, rehearse a maintenance window, then flip it back. The decision gate uses limits agreed with the customer up front. This page does not invent them.
 
 The Create Account form, the legacy error contract (`422 EB0048`, `422 EB0698`, `EX0023`, `400 EX5007`), and the Oracle status update are still on the right, for an architect who wants the phase 3 write path up close. They are not the story the room came to see. Timings are real and measured on a laptop with synthetic data. The difference that holds at scale is the shape of the work.
 

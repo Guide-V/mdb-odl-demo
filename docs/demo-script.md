@@ -24,8 +24,6 @@ Press **1** for phase 1. The switches under the phase buttons start on Oracle.
 
 **Point.** Both switches, on Oracle. Then the legacy billing report. Its data age says last night.
 
-**Click.** *Peak night*. Press **Start the spike**. Leave the reads on Oracle. Come back to **Architecture**. It should still be phase 1, switches still on Oracle.
-
 **Tap, on the phone.** Home, then **กดรับโปร**.
 
 **Say, pointing at her milliseconds, then at the Oracle box.** "That number is the join, on the JDBC driver they already have. The CPU on the box is a share of the cores this container may use. 100 would be all of them. RAC would absorb a night like this. It would not be ready by Friday. The billing report is still last night's file."
@@ -52,11 +50,11 @@ Stay on phase 1. Both switches on Oracle.
 
 ## CDC impact on Oracle
 
-**Click.** *Peak night*. Leave the spike on Oracle, so the load is the same for both windows. Press **Measure CDC running and paused**.
+**Click.** *Capacity*. Press **Measure CDC running and paused**.
 
-**Say.** "Same load. CDC running, then CDC paused. Oracle CPU, redo per minute, and the join. The difference is running minus paused. The proof of value has to set this next to the limits you choose. This card does not project."
+**Say.** "CDC running, then CDC paused. Oracle CPU, redo per minute, and the join. The difference is running minus paused. CPU is a share of the cores this container may use, from 0 to 100. The proof of value has to set this next to the limits you choose. This card does not project."
 
-**Oracle capacity freed** is the other card. It is the spike on Oracle minus the spike on the ODL, on the same 0 to 100 scale. Say which card you are pointing at.
+**Oracle CPU** is the other card. It is the live share on the same 0 to 100 scale. Say which card you are pointing at.
 
 ---
 
@@ -74,11 +72,9 @@ WHERE accountId = 'CA00000020'
 
 **Say.** "That finds อัง นาคินทร์. The age on the card is the last CDC batch, not the click. On the measured run the query took 328 ms, most of that starting a JVM, and the batch was about 5 minutes old. The file is still last night. The other legacy apps stay on it. MongoDB supports this interface for Tableau and Power BI. Use it for a reporting-style app when that app is ready. The old BI Connector reached end of life in September 2026. We do not use it. The caption is the promise: no code change to the app you just moved."
 
-**Tap.** Claim promo again. Point at the new, smaller number, then at Oracle, which is still hot if the spike is still on the 8-join.
+**Tap.** Claim promo again. Point at her milliseconds, then at Oracle. The CPU under the box is the live share of the cores this container may use.
 
-**Say.** "Same promo. Her read moved. Oracle is still doing the legacy work. We did not ask it to draw the phone."
-
-**Click.** **Serve this spike from the ODL** if you want the room to see Oracle's CPU fall. You can leave the spike on Oracle instead. Say which one you did.
+**Say.** "Same promo. Her read moved. Oracle is still the system of record. We did not ask it to draw the phone."
 
 **Click.** *When things fail*. **Kill primary**. Stay on Architecture, phase 2.
 
@@ -117,7 +113,7 @@ curl -s -H "x-api-key: odl-demo" \
 
 **Click.** **Restore Oracle**. Stay on Architecture. The count drains. The line goes solid. 0 lost does not move. Her chip flips to active with no reload.
 
-**Click.** *Peak night*. If the spike is not already on the ODL, press **Serve this spike from the ODL**. Press **Add a node**.
+**Click.** *Capacity*. Press **Add a node**.
 
 **Say.** "A fourth member joins as read-only, with no vote. The voters stay mongo1, mongo2, and mongo3, an odd number, so this node cannot become primary. It adds read capacity. It does not change the election, and it is not sharding."
 
@@ -162,6 +158,5 @@ curl -s "http://localhost:3000/api/legacy/billing?phase=2"
 | The phone says กำลังเชื่อมต่อใหม่ in phase 2 or 3 | That is the retry. Wait. Do not reload. The last screen stays up. |
 | She buys in phase 1 and the banner says purchases pause | There is no outbox yet. Press 3 for the write. |
 | Name search is briefly empty after Kill primary | `mongot` is reconnecting to the new primary. Wait a few seconds and search again. The analyzer is still `lucene.thai`. |
-| Spike button says lite mode | The stack was started with `./scripts/demo.sh up --lite`. Phase 1 and 2 still draw. The CPU number stays hidden because the spike is not running. Restart without `--lite` for the promo night. |
 | Election takes longer than a few seconds | That is the real election. Read the timer. Do not apologise for it. |
 | Activating sits there after Restore Oracle | Oracle's listener is still opening. Leave the chip on screen. Lost stays 0. It flips to active with no reload. |
