@@ -315,13 +315,14 @@
         </div>
         <div class="stats" id="load-stats">
           <div><span id="stat-cpu">–</span><small id="stat-cpu-note">Oracle CPU</small></div>
-          <div><span id="stat-ora-ms">–</span><small>Oracle latency</small></div>
+          <div><span id="stat-ora-ms">–</span><small id="stat-ora-note">Oracle p50, end to end</small></div>
           <div><span id="stat-ora-ops">–</span><small>Oracle reads / s</small></div>
-          <div><span id="stat-odl-ms">–</span><small>ODL latency</small></div>
+          <div><span id="stat-odl-ms">–</span><small id="stat-odl-note">ODL p50, end to end</small></div>
           <div><span id="stat-odl-ops">–</span><small>ODL reads / s</small></div>
         </div>
         <svg id="load-chart" viewBox="0 0 640 170" role="img" aria-label="Oracle CPU and read throughput"></svg>
         <p class="legend"><i class="swatch cpu"></i> Oracle CPU, 100 is every core this container may use <i class="swatch ops"></i> Reads per second on the side serving the spike</p>
+        <p class="hint" id="latency-note">Both latencies are the load generator's own round trip, p50 of that second, with the same number of lookups in flight. Oracle runs the 8-join. The ODL runs one find by customer id on mongod. A side that is not serving shows its last second.</p>
         <p id="scale-note" class="hint">Adding a node adds a read-only member with no vote. The voters stay mongo1, mongo2, and mongo3, an odd number, so the new node adds read capacity and cannot be elected. It does not split the data. Sharding, which does, is the Atlas story.</p>
         <p id="node-reads" class="odl-status"></p>
         <article class="legacy-card" id="capacity-card">

@@ -25,6 +25,8 @@ const state = {
   spread: false,
   oracleLat: [],
   odlLat: [],
+  lastOracleLatencyMs: null,
+  lastOdlLatencyMs: null,
   oracleOps: 0,
   odlOps: 0,
   oracleErrors: 0,
@@ -115,13 +117,21 @@ function rememberCpu() {
 
 function snapshot() {
   rememberCpu();
+  const oracleLatencyMs = percentile(state.oracleLat, 50);
+  const odlLatencyMs = percentile(state.odlLat, 50);
+  if (oracleLatencyMs != null) state.lastOracleLatencyMs = oracleLatencyMs;
+  if (odlLatencyMs != null) state.lastOdlLatencyMs = odlLatencyMs;
   const point = {
     t: Date.now(),
     target: state.target,
     oracleCpu: state.lastCpu,
     oracleCores: state.cores,
-    oracleLatencyMs: percentile(state.oracleLat, 50),
-    odlLatencyMs: percentile(state.odlLat, 50),
+    // p50 of this second. The idle side keeps its last real second so the
+    // panel can show both without inventing a simultaneous reading.
+    oracleLatencyMs: oracleLatencyMs ?? state.lastOracleLatencyMs,
+    odlLatencyMs: odlLatencyMs ?? state.lastOdlLatencyMs,
+    oracleLatencyFresh: oracleLatencyMs != null,
+    odlLatencyFresh: odlLatencyMs != null,
     oracleOps: state.oracleOps,
     odlOps: state.odlOps,
     oracleErrors: state.oracleErrors,
@@ -195,6 +205,7 @@ function directClient(host) {
       { maxPoolSize: concurrency + 2 },
     );
     directClients.set(host, node);
+    node.connect().catch(() => {});
   }
   return directClients.get(host);
 }
@@ -208,22 +219,26 @@ async function refreshHosts() {
     const primary = (status.members || []).find((member) => member.stateStr === "PRIMARY");
     const next = secondaries.length ? secondaries : (primary ? [primary.name] : []);
     readHosts.splice(0, readHosts.length, ...next);
+    for (const host of readHosts) directClient(host);
   } catch {
     readHosts.splice(0, readHosts.length);
   }
-  // Pinned: one secondary, base workers. Spread: one worker-group per secondary.
-  // More than that on this laptop just contends.
-  const groups = state.spread ? Math.max(1, readHosts.length) : 1;
-  slots = concurrency * groups;
+  // Same in-flight lookups on Oracle and on the ODL. Spreading round-robins
+  // those lookups across secondaries. It does not add workers per node.
+  slots = concurrency;
 }
 
 async function odlLookup(id) {
+  // One indexed find on mongod, by the customer id. Not a search, not mongot.
   const pool = state.spread ? readHosts : readHosts.slice(0, 1);
   const pinned = pool.length ? pool[hostCursor++ % pool.length] : null;
   const collection = pinned
     ? directClient(pinned).db(ODL_DB).collection("customer360")
     : customer360;
-  await collection.findOne({ _id: id }, { projection: { name: 1, mobiles: 1, status: 1 } });
+  await collection.findOne(
+    { _id: id },
+    { projection: { name: 1, mobiles: 1, status: 1 } },
+  );
   if (pinned) state.nodeOps[pinned] = (state.nodeOps[pinned] || 0) + 1;
 }
 
@@ -254,7 +269,7 @@ async function worker(index) {
   }
 }
 
-for (let i = 0; i < concurrency * 4; i += 1) {
+for (let i = 0; i < concurrency; i += 1) {
   worker(i).catch((error) => log(`worker stopped: ${error.message}`));
 }
 

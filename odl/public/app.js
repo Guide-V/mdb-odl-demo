@@ -484,6 +484,16 @@ function paintLoad(body) {
   $("stat-ora-ops").textContent = fmt(latest.oracleOps);
   $("stat-odl-ms").textContent = fmt(latest.odlLatencyMs, " ms");
   $("stat-odl-ops").textContent = fmt(latest.odlOps);
+  if ($("stat-ora-note")) {
+    $("stat-ora-note").textContent = latest.oracleLatencyFresh
+      ? "Oracle p50, this second"
+      : "Oracle p50, last second";
+  }
+  if ($("stat-odl-note")) {
+    $("stat-odl-note").textContent = latest.odlLatencyFresh
+      ? "ODL p50, this second"
+      : "ODL p50, last second";
+  }
   $("btn-spike").textContent = loadUi.running ? "Stop the spike" : "Start the spike";
   $("btn-target").textContent = loadUi.target === "odl"
     ? "Serve this spike from Oracle"
