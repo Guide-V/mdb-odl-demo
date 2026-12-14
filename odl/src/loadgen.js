@@ -5,12 +5,13 @@
 
 import { createServer } from "node:http";
 import http from "node:http";
+import { PerformanceObserver } from "node:perf_hooks";
 import oracledb from "oracledb";
 import { mongoClient } from "./mongo.js";
 import { legacyJoinSql, oracleConnectString } from "./legacysql.js";
 import { ODL_DB } from "./tables.js";
 import { capacityFreed } from "./capacity.js";
-import { allowedCoreCount, cpuPercent, cpuShare, percentile, randomCustomerId } from "./metrics.js";
+import { allowedCoreCount, cpuPercent, cpuShare, percentile, randomCustomerId, summarizeMicroseconds } from "./metrics.js";
 
 const port = Number(process.env.LOAD_PORT || 3001);
 const seed = Number(process.env.SEED_ACCOUNTS || 20000);
@@ -18,6 +19,66 @@ const concurrency = Number(process.env.LOAD_CONCURRENCY || 8);
 const oracleContainer = process.env.ORACLE_CONTAINER || "telco-odl-oracle";
 const uri = process.env.MONGODB_URI
   || "mongodb://admin:admin@127.0.0.1:27017/?directConnection=true&authSource=admin";
+
+// Whole-run samples, in microseconds. One side is live at a time.
+const WINDOW_CAP = 8_000_000;
+const oracleUs = new Uint32Array(WINDOW_CAP);
+const odlUs = new Uint32Array(WINDOW_CAP);
+let oracleN = 0;
+let odlN = 0;
+let oracleDropped = 0;
+let odlDropped = 0;
+const gcPauses = { count: 0, totalMs: 0, maxMs: 0 };
+let windowStartedAt = Date.now();
+
+try {
+  const gcObserver = new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) {
+      gcPauses.count += 1;
+      gcPauses.totalMs += entry.duration;
+      if (entry.duration > gcPauses.maxMs) gcPauses.maxMs = entry.duration;
+    }
+  });
+  gcObserver.observe({ entryTypes: ["gc"] });
+} catch {
+  // The tail report still stands if this runtime hides GC entries.
+}
+
+function rememberUs(buffer, count, ms) {
+  if (count >= WINDOW_CAP) return { count, dropped: true };
+  buffer[count] = Math.round(ms * 1000);
+  return { count: count + 1, dropped: false };
+}
+
+function resetLatencyWindow() {
+  oracleN = 0;
+  odlN = 0;
+  oracleDropped = 0;
+  odlDropped = 0;
+  gcPauses.count = 0;
+  gcPauses.totalMs = 0;
+  gcPauses.maxMs = 0;
+  windowStartedAt = Date.now();
+}
+
+function latencyWindow() {
+  const side = (buffer, count, dropped) => {
+    const copy = count ? buffer.slice(0, count) : new Uint32Array(0);
+    copy.sort();
+    return { ...summarizeMicroseconds(copy, count), dropped };
+  };
+  return {
+    startedAt: new Date(windowStartedAt).toISOString(),
+    elapsedMs: Date.now() - windowStartedAt,
+    oracle: side(oracleUs, oracleN, oracleDropped),
+    odl: side(odlUs, odlN, odlDropped),
+    gc: {
+      count: gcPauses.count,
+      totalMs: Math.round(gcPauses.totalMs * 10) / 10,
+      maxMs: Math.round(gcPauses.maxMs * 10) / 10,
+    },
+  };
+}
 
 const state = {
   running: false,
@@ -130,6 +191,12 @@ function snapshot() {
     // panel can show both without inventing a simultaneous reading.
     oracleLatencyMs: oracleLatencyMs ?? state.lastOracleLatencyMs,
     odlLatencyMs: odlLatencyMs ?? state.lastOdlLatencyMs,
+    oracleP95Ms: percentile(state.oracleLat, 95),
+    oracleP99Ms: percentile(state.oracleLat, 99),
+    oracleMaxMs: percentile(state.oracleLat, 100),
+    odlP95Ms: percentile(state.odlLat, 95),
+    odlP99Ms: percentile(state.odlLat, 99),
+    odlMaxMs: percentile(state.odlLat, 100),
     oracleLatencyFresh: oracleLatencyMs != null,
     odlLatencyFresh: odlLatencyMs != null,
     oracleOps: state.oracleOps,
@@ -164,6 +231,11 @@ function statsBody() {
     latest,
     samples: state.samples,
     capacity: capacityFreed(state.cpuOnOracle, state.cpuOnOdl),
+    gc: {
+      count: gcPauses.count,
+      totalMs: Math.round(gcPauses.totalMs * 10) / 10,
+      maxMs: Math.round(gcPauses.maxMs * 10) / 10,
+    },
   };
 }
 
@@ -258,9 +330,15 @@ async function worker(index) {
       if (target === "odl") {
         state.odlLat.push(ms);
         state.odlOps += 1;
+        const saved = rememberUs(odlUs, odlN, ms);
+        odlN = saved.count;
+        if (saved.dropped) odlDropped += 1;
       } else {
         state.oracleLat.push(ms);
         state.oracleOps += 1;
+        const saved = rememberUs(oracleUs, oracleN, ms);
+        oracleN = saved.count;
+        if (saved.dropped) oracleDropped += 1;
       }
     } catch {
       if (target === "odl") state.odlErrors += 1;
@@ -291,7 +369,9 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
     if (req.method === "GET" && url.pathname === "/stats") {
-      send(res, 200, statsBody());
+      const body = statsBody();
+      if (url.searchParams.get("window") === "1") body.latencyWindow = latencyWindow();
+      send(res, 200, body);
       return;
     }
     if (req.method === "POST" && url.pathname === "/control") {
@@ -299,6 +379,7 @@ const server = createServer(async (req, res) => {
       if (typeof body.running === "boolean") state.running = body.running;
       if (body.target === "oracle" || body.target === "odl") state.target = body.target;
       if (typeof body.spread === "boolean") state.spread = body.spread;
+      if (body.resetWindow) resetLatencyWindow();
       if (state.target === "odl" || state.spread) await refreshHosts();
       send(res, 200, statsBody());
       return;

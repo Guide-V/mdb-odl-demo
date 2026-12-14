@@ -7,6 +7,16 @@ export function percentile(values, p) {
   return Math.round(sorted[rank] * 10) / 10;
 }
 
+// sortedUs is microseconds, already sorted ascending. Same rank as percentile.
+export function summarizeMicroseconds(sortedUs, count) {
+  if (!count) return { count: 0, p50: null, p95: null, p99: null, max: null };
+  const at = (p) => {
+    const rank = Math.min(count - 1, Math.max(0, Math.ceil((p / 100) * count) - 1));
+    return Math.round(sortedUs[rank] / 100) / 10;
+  };
+  return { count, p50: at(50), p95: at(95), p99: at(99), max: at(100) };
+}
+
 // Docker's CPU formula: 100 means one full core on the host.
 export function cpuPercent(stats) {
   const cpu = stats?.cpu_stats;

@@ -1,11 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cpuPercent, customerId, percentile, randomCustomerId } from "../src/metrics.js";
+import { cpuPercent, customerId, percentile, randomCustomerId, summarizeMicroseconds } from "../src/metrics.js";
 
 test("percentile returns null for an empty spike window", () => {
   assert.equal(percentile([], 50), null);
   assert.equal(percentile([10, 30, 20], 50), 20);
   assert.equal(percentile([10, 30, 20, 40], 100), 40);
+  assert.equal(percentile([1, 2, 3, 4, 100], 95), 100);
+});
+
+test("a microsecond window uses the same percentile rank", () => {
+  const sorted = Uint32Array.from([500, 800, 1100, 5000, 20000]);
+  const summary = summarizeMicroseconds(sorted, sorted.length);
+  assert.equal(summary.count, 5);
+  assert.equal(summary.p50, percentile([0.5, 0.8, 1.1, 5, 20], 50));
+  assert.equal(summary.p95, percentile([0.5, 0.8, 1.1, 5, 20], 95));
+  assert.equal(summary.p99, percentile([0.5, 0.8, 1.1, 5, 20], 99));
+  assert.equal(summary.max, 20);
+  assert.deepEqual(summarizeMicroseconds(sorted, 0), { count: 0, p50: null, p95: null, p99: null, max: null });
 });
 
 test("cpu percent treats one busy core as 100", () => {
