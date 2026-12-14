@@ -109,8 +109,13 @@ CREATE OR REPLACE PACKAGE BODY cp_seed AS
       'สมหญิง', 'สุภาพร', 'วิภา', 'นภา', 'จันทรา',
       'สุนิสา', 'พิมพ์', 'อรุณี', 'มาลี', 'กาญจนา',
       'ศิริพร', 'นันทนา', 'วรรณา', 'สุดา', 'ปราณี',
-      'กมลชนก', 'ชนิดา', 'ปิยะดา', 'อรทัย', 'อัง');
+      'กมลชนก', 'ชนิดา', 'ปิยะดา', 'อรทัย', 'อลิสา');
   BEGIN
+    -- Customer 20 is the demo persona. Her name is assigned here and nowhere
+    -- else, so a search for อัง finds one person.
+    IF n = 20 THEN
+      RETURN 'อัง';
+    END IF;
     IF MOD(n, 2) = 0 THEN
       RETURN female(MOD(n - 1, female.COUNT) + 1);
     END IF;
@@ -560,6 +565,14 @@ BEGIN
      AND LENGTH(name) = LENGTHB(name);
   IF n_bad <> 0 THEN
     RAISE_APPLICATION_ERROR(-20019, 'customer names are not multibyte Thai text');
+  END IF;
+
+  SELECT COUNT(*) INTO n_bad
+    FROM cp_account
+   WHERE account_type = 'Customer'
+     AND name = 'อัง นาคินทร์';
+  IF n_bad <> 1 THEN
+    RAISE_APPLICATION_ERROR(-20031, 'expected one customer named อัง นาคินทร์, found ' || n_bad);
   END IF;
 
   SELECT COUNT(*) INTO n_bad
