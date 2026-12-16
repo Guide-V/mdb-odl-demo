@@ -1,4 +1,13 @@
 .env
+.env.*
+!.env.example
+*.tfstate*
+*.tfvars
+*.tfvars.json
+*.tfplan
+.terraform/
+bench/results/
+lab/sharding/results/
 *.log
 node_modules/
 dist/

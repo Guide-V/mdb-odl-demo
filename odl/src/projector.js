@@ -1,7 +1,8 @@
 // Rebuilds telco_odl.customer360 from telco_raw change streams.
 // A cold start (no resume token) rebuilds every customer, then follows the stream.
 
-import { buildCustomer360, rowFromRaw, withExtensions } from "./model.js";
+import { buildCustomer360, rowFromRaw } from "./model.js";
+import { enrichment } from "./campaign.js";
 import { mongoClient } from "./mongo.js";
 import { ODL_DB, RAW_DB, RAW_TABLES } from "./tables.js";
 import { ensureCustomer360 } from "./init.js";
@@ -56,7 +57,7 @@ async function customerIdsForChange(raw, change) {
   return [];
 }
 
-async function readCustomerParts(raw, odl, caIds) {
+async function readCustomerParts(raw, caIds) {
   const accounts = (await raw.collection("CP_ACCOUNT").find({
     $or: [{ ROOT_ROW_ID: { $in: caIds } }, { "_id.ROW_ID": { $in: caIds } }],
   }).toArray()).map(rowFromRaw);
@@ -78,19 +79,19 @@ async function readCustomerParts(raw, odl, caIds) {
   const assets = (await raw.collection("CP_ASSET_INSTANCE").find({
     SERVICE_ACCOUNT_ID: { $in: serviceIds },
   }).toArray()).map(rowFromRaw);
-  const existing = await odl.collection("customer360").find(
-    { _id: { $in: caIds } },
-    { projection: { extensions: 1 } },
-  ).toArray();
-  return { accounts, addresses, links, zipcodes: zips, billProfiles: bills, assets, existing };
+  return { accounts, addresses, links, zipcodes: zips, billProfiles: bills, assets };
 }
 
 async function writeCustomers(customer360, caIds, parts) {
-  const previous = new Map((parts.existing || []).map((doc) => [doc._id, doc]));
-  const docs = buildCustomer360(parts).map((doc) => withExtensions(doc, previous.get(doc._id)));
+  const docs = buildCustomer360(parts);
   const present = new Set(docs.map((doc) => doc._id));
-  const ops = docs.map((doc) => ({
-    replaceOne: { filter: { _id: doc._id }, replacement: doc, upsert: true },
+  // Never overwrite channel-owned extensions with a copy read before an order committed.
+  const ops = docs.map(({ _id, ...fields }) => ({
+    updateOne: {
+      filter: { _id },
+      update: { $set: /^CA\d{8}$/.test(_id) ? { ...fields, campaign: enrichment(_id) } : fields },
+      upsert: true,
+    },
   }));
   for (const id of caIds) {
     if (!present.has(id)) ops.push({ deleteOne: { filter: { _id: id } } });
@@ -110,7 +111,7 @@ async function fullRebuild(raw, odl) {
   let written = 0;
   for (let i = 0; i < caIds.length; i += chunk) {
     const slice = caIds.slice(i, i + chunk);
-    const parts = await readCustomerParts(raw, odl, slice);
+    const parts = await readCustomerParts(raw, slice);
     written += await writeCustomers(odl.collection("customer360"), slice, parts);
   }
   log(`full rebuild wrote ${written} customer360 documents`);
@@ -124,7 +125,7 @@ async function applyBatch(raw, odl, changes) {
   }
   const ids = [...caIds];
   if (ids.length === 0) return;
-  const parts = await readCustomerParts(raw, odl, ids);
+  const parts = await readCustomerParts(raw, ids);
   const written = await writeCustomers(odl.collection("customer360"), ids, parts);
   log(`projected ${ids.length} customers (${written} documents) from ${changes.length} events`);
 }

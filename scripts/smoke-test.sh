@@ -315,9 +315,9 @@ done
 name="$(curl -sf --max-time 20 "$BASE/api/customer360?id=CA00000020" | jq -r '.customer.name')"
 [[ "$name" == "อัง นาคินทร์" ]] || fail "Customer 360 missed อัง during failover"
 curl -sf -X POST "$BASE/api/drills/restore-mongo" >/dev/null || fail "restore mongo failed"
-lost="$(curl -sf "$BASE/api/drills" | jq -r '.orders.lost')"
-[[ "$lost" == "0" ]] || fail "lost $lost after the primary drill"
-echo "ok: primary election ${election}ms, lost ${lost}"
+curl -sf "$BASE/api/drills/reconcile" | jq -e '.issues == [] and .unavailable == null' >/dev/null \
+  || fail "purchase check failed after election"
+echo "ok: primary election ${election}ms, purchase records agree"
 curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
 [[ "$(jq -r '.mongo.electionMs' "$WORK/arch.json")" == "$election" ]] || fail "architecture election was $(jq -r '.mongo.electionMs' "$WORK/arch.json")"
 primary="$(jq -r '.mongo.primary' "$WORK/arch.json")"
@@ -365,15 +365,15 @@ done
 [[ -n "$activating" ]] || fail "add-on $purchase_id did not show activating on the app and the agent: $(cat "$WORK/home.json") $(cat "$WORK/agent.json")"
 sleep 1
 curl -sf "$BASE/api/drills" >"$WORK/drill.json"
-[[ "$(jq -r '.orders.lost' "$WORK/drill.json")" == "0" ]] || fail "lost an order while Oracle was down"
+curl -sf "$BASE/api/drills/reconcile" | jq -e '.unavailable == "oracle" and .lost == null and .issues == [] and .committed > 0' >/dev/null \
+  || fail "expected matching purchases and outbox with Oracle unavailable"
 [[ "$(jq -r '.orders.retrying' "$WORK/drill.json")" -ge 1 ]] || fail "outage order was not RETRYING"
-echo "ok: Oracle down, $queued queued, $purchase_id activating, lost 0"
+echo "ok: Oracle down, $queued queued, $purchase_id activating, Oracle verification pending"
 curl -sf "$BASE/api/architecture" >"$WORK/arch.json"
 [[ "$(jq -r '.oracle.phase' "$WORK/arch.json")" == "down" ]] || fail "architecture still says Oracle is $(jq -r '.oracle.phase' "$WORK/arch.json")"
 [[ "$(jq -r '.edges.writeback.tone' "$WORK/arch.json")" == "waiting" ]] || fail "architecture write-back was not waiting"
 [[ "$(jq -r '.edges.writeback.retrying' "$WORK/arch.json")" -ge 1 ]] || fail "architecture did not count RETRYING"
-[[ "$(jq -r '.orders.lost' "$WORK/arch.json")" == "0" ]] || fail "architecture lost $(jq -r '.orders.lost' "$WORK/arch.json")"
-echo "ok: architecture shows Oracle down, write-back waiting, lost 0"
+echo "ok: architecture shows Oracle down, write-back waiting"
 curl -sf -X POST "$BASE/api/drills/restore-oracle" >/dev/null || fail "restore oracle failed"
 drained=""
 for _ in $(seq 1 40); do
@@ -397,22 +397,25 @@ for _ in $(seq 1 40); do
   sleep 3
 done
 [[ -n "$active" ]] || fail "add-on $purchase_id did not become active: $(cat "$WORK/home.json")"
-[[ "$(curl -sf "$BASE/api/drills" | jq -r '.orders.lost')" == "0" ]] || fail "lost an order after restore"
-echo "ok: Oracle restored, $queued synced, $purchase_id active, lost 0"
+curl -sf "$BASE/api/drills/reconcile" | jq -e '
+  (.state == "verified" or .state == "partial") and .issues == [] and
+  .assetsExpected > 0 and .assetsExpected == .assetsFound and .committed == .done' >/dev/null \
+  || fail "purchase reconciliation did not match Oracle assets after recovery"
+echo "ok: Oracle restored, $queued synced, $purchase_id active, add-ons reconciled"
 drained_arch=""
 for _ in $(seq 1 20); do
   curl -sf "$BASE/api/architecture" >"$WORK/arch.json" || true
   if [[ "$(jq -r '.oracle.phase' "$WORK/arch.json")" == "up" \
     && "$(jq -r '.edges.writeback.tone' "$WORK/arch.json")" == "synced" \
     && "$(jq -r '.edges.writeback.retrying' "$WORK/arch.json")" == "0" \
-    && "$(jq -r '.orders.lost' "$WORK/arch.json")" == "0" ]]; then
+    && "$(jq -r '.orders.waiting' "$WORK/arch.json")" == "0" ]]; then
     drained_arch=yes
     break
   fi
   sleep 1
 done
 [[ -n "$drained_arch" ]] || fail "architecture did not drain: $(cat "$WORK/arch.json")"
-echo "ok: architecture write-back drained, lost 0"
+echo "ok: architecture write-back drained"
 
 echo "== add a node =="
 curl -sf -X POST "$BASE/api/scale/node" >"$WORK/scale.json" || fail "add node failed $(cat "$WORK/scale.json" 2>/dev/null)"

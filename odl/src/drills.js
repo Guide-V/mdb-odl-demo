@@ -1,8 +1,11 @@
 // Failure drills. State lives in this process so the timer still answers
 // while MongoDB is electing a primary.
 import { MongoClient } from "mongodb";
-import { containerName, downMembers, orderCounts, primaryMember } from "./orders.js";
+import { containerName, downMembers, primaryMember, queueSummary } from "./orders.js";
 import { killContainer, startContainer } from "./dockerctl.js";
+import { createReconciler } from "./reconciliation.js";
+import { readCustomer, sampleElectionReads } from "./election-probe.js";
+import { ODL_DB } from "./tables.js";
 
 function freshMongo() {
   return {
@@ -12,21 +15,27 @@ function freshMongo() {
     startedAt: null,
     electionMs: null,
     newPrimary: null,
+    readProbePhase: "idle",
+    readRecoveryMs: null,
+    readInterruptionMs: null,
     readsOk: 0,
     readsFailed: 0,
   };
 }
 
-export function createDrills({ client, probeUri, outbox, oraclePing }) {
-  const mongo = freshMongo();
+export function createDrills({ client, probeUri, customer360, outbox, oraclePing, withOracle }) {
+  const reconcilePurchases = createReconciler({ client, customer360, outbox, withOracle });
+  let mongo = freshMongo();
   const oracle = { phase: "unknown", since: null, readsOk: 0, readsFailed: 0 };
-  let probing = false;
   let lastCustomer = { ok: false, ms: null, name: null };
+  let orders = queueSummary(null);
+  let refreshedAt = 0;
+  let refreshing;
 
   function directUri(host) {
     const match = String(probeUri).match(/^mongodb:\/\/([^@]+)@/);
     const auth = match ? match[1] : "";
-    return `mongodb://${auth}@${host}/?directConnection=true&authSource=admin`;
+    return `mongodb://${auth ? `${auth}@` : ""}${host}/?directConnection=true&authSource=admin`;
   }
 
   const probe = new MongoClient(probeUri, {
@@ -34,28 +43,41 @@ export function createDrills({ client, probeUri, outbox, oraclePing }) {
     serverSelectionTimeoutMS: 1500,
   });
   probe.connect().catch(() => {});
+  const customers = probe.db(ODL_DB).collection("customer360");
+
+  async function sampleCustomer(run) {
+    const customer = await readCustomer(customers);
+    if (run === mongo) {
+      lastCustomer = customer;
+      if (oracle.phase === "down" || oracle.phase === "starting") {
+        if (customer.ok) oracle.readsOk += 1;
+        else oracle.readsFailed += 1;
+      }
+    }
+    return customer;
+  }
 
   async function readStatus() {
     return client.db("admin").command({ replSetGetStatus: 1 });
   }
 
-  async function watchElection(stoppedHost, startedAt, survivors) {
+  async function watchElection(run, survivors) {
     const watcher = new MongoClient(directUri(survivors[0] || "mongo2:27017"), {
       maxPoolSize: 1,
       serverSelectionTimeoutMS: 2000,
       directConnection: true,
     });
-    const deadline = Date.now() + 25000;
+    const deadline = run.startedAt + 25000;
     try {
       await watcher.connect();
-      while (Date.now() < deadline) {
+      while (run.phase === "electing" && Date.now() < deadline) {
         try {
-          const hello = await watcher.db("admin").command({ hello: 1 });
-          if (hello.primary && hello.primary !== stoppedHost) {
-            mongo.electionMs = Date.now() - startedAt;
-            mongo.finishedAt = Date.now();
-            mongo.newPrimary = hello.primary;
-            mongo.phase = "serving";
+          const hello = await watcher.db("admin").command({ hello: 1 }, { timeoutMS: 2000 });
+          if (run.phase === "electing" && hello.primary && hello.primary !== run.stoppedHost) {
+            run.finishedAt = Date.now();
+            run.electionMs = run.finishedAt - run.startedAt;
+            run.newPrimary = hello.primary;
+            run.phase = "serving";
             return;
           }
         } catch {
@@ -68,7 +90,7 @@ export function createDrills({ client, probeUri, outbox, oraclePing }) {
     } finally {
       await watcher.close().catch(() => {});
     }
-    if (mongo.phase === "electing") mongo.phase = "timed-out";
+    if (run.phase === "electing") run.phase = "timed-out";
   }
 
   async function killPrimary() {
@@ -83,23 +105,31 @@ export function createDrills({ client, probeUri, outbox, oraclePing }) {
     if (!primary) throw new Error("No primary to stop");
     const name = containerName(primary.name.split(":")[0]);
     if (!name) throw new Error(`Refusing to stop ${primary.name}`);
-    const startedAt = Date.now();
-    Object.assign(mongo, {
+    const previous = mongo;
+    const run = {
+      ...freshMongo(),
       phase: "electing",
       stopped: name,
       stoppedHost: primary.name,
-      startedAt,
-      electionMs: null,
-      newPrimary: null,
-      readsOk: 0,
-      readsFailed: 0,
-    });
+      startedAt: Date.now(),
+    };
+    mongo = run;
+    lastCustomer = { ok: false, ms: null, name: null };
+    refreshedAt = 0;
     const survivors = status.members
       .map((member) => member.name)
       .filter((name) => name && name !== primary.name);
-    await killContainer(name);
-    watchElection(primary.name, startedAt, survivors).catch(() => {
-      if (mongo.phase === "electing") mongo.phase = "timed-out";
+    try {
+      await killContainer(name);
+    } catch (error) {
+      mongo = previous;
+      throw error;
+    }
+    watchElection(run, survivors).catch(() => {
+      if (run.phase === "electing") run.phase = "timed-out";
+    });
+    sampleElectionReads(run, () => sampleCustomer(run)).catch(() => {
+      run.readProbePhase = "unavailable";
     });
     return snapshot();
   }
@@ -121,6 +151,7 @@ export function createDrills({ client, probeUri, outbox, oraclePing }) {
     oracle.since = Date.now();
     oracle.readsOk = 0;
     oracle.readsFailed = 0;
+    refreshedAt = 0;
     return snapshot();
   }
 
@@ -128,6 +159,7 @@ export function createDrills({ client, probeUri, outbox, oraclePing }) {
     await startContainer("telco-odl-oracle");
     oracle.phase = "starting";
     oracle.since = Date.now();
+    refreshedAt = 0;
     return snapshot();
   }
 
@@ -140,54 +172,43 @@ export function createDrills({ client, probeUri, outbox, oraclePing }) {
     };
   }
 
-  async function statusView() {
-    let orders = { accepted: 0, synced: 0, retrying: 0, pending: 0, lost: 0 };
+  async function readQueue() {
     try {
-      const events = await outbox.find({}, { projection: { status: 1 } }).toArray();
-      orders = orderCounts(events);
+      const groups = await outbox.aggregate([
+        { $group: { _id: "$status", count: { $sum: 1 } } },
+      ], { timeoutMS: 1000 }).toArray();
+      return queueSummary(groups);
     } catch {
-      orders = { ...orders, unavailable: true };
+      return queueSummary(null);
     }
-    let customer = { ok: false, ms: null, name: null };
-    if (!probing) {
-      probing = true;
-      const started = Date.now();
-      try {
-        const doc = await probe.db("telco_odl").collection("customer360").findOne(
-          { _id: "CA00000020" },
-          { projection: { name: 1 }, maxTimeMS: 1200 },
-        );
-        customer = { ok: Boolean(doc), ms: Date.now() - started, name: doc?.name || null };
-        if (mongo.phase === "electing") mongo.readsOk += 1;
-        if (oracle.phase === "down" || oracle.phase === "starting") oracle.readsOk += 1;
-      } catch {
-        customer = { ok: false, ms: Date.now() - started, name: null };
-        if (mongo.phase === "electing") mongo.readsFailed += 1;
-        if (oracle.phase === "down" || oracle.phase === "starting") oracle.readsFailed += 1;
-      } finally {
-        lastCustomer = customer;
-        probing = false;
-      }
-    } else {
-      customer = lastCustomer;
-    }
-    if (oracle.phase !== "down") {
-      const up = await oraclePing().catch(() => false);
-      if (up && (oracle.phase === "starting" || oracle.phase === "unknown")) {
-        oracle.phase = "up";
-      } else if (!up && oracle.phase === "up") {
-        oracle.phase = "down";
-      } else if (!up && oracle.phase === "unknown") {
-        oracle.phase = "down";
-      }
-    }
-    return {
-      mongo: { ...mongo },
-      oracle: { ...oracle },
-      orders,
-      customer,
-    };
   }
 
-  return { killPrimary, restoreMongo, killOracle, restoreOracle, statusView };
+  async function refresh(run) {
+    const phase = oracle.phase;
+    const [queue, up] = await Promise.all([
+      readQueue(),
+      phase === "down" ? false : oraclePing().catch(() => false),
+      sampleCustomer(run),
+    ]);
+    if (run !== mongo || phase !== oracle.phase) return;
+    orders = queue;
+    if (up) oracle.phase = "up";
+    else if (phase !== "starting") oracle.phase = "down";
+    refreshedAt = Date.now();
+  }
+
+  async function statusView() {
+    // A dashboard refresh must not wait behind primary selection or determine
+    // how often the election probe runs. Coalesce routine checks across tabs.
+    if (mongo.phase === "electing" || mongo.readProbePhase === "probing") {
+      return { ...snapshot(), orders: queueSummary(null) };
+    }
+    if (Date.now() - refreshedAt >= 1000) {
+      refreshing ??= refresh(mongo).finally(() => { refreshing = null; });
+      await refreshing;
+    }
+    return { ...snapshot(), orders };
+  }
+
+  return { killPrimary, restoreMongo, killOracle, restoreOracle, statusView, reconcilePurchases };
 }

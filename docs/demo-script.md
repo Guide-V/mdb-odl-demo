@@ -6,11 +6,13 @@ The screen is split. **Left:** อัง's phone, the self-care app **MyTelco** 
 
 Persona: **อัง นาคินทร์**, customer account `CA00000020`. She is already in the seed. Her main line is 5G Max, she has a Family Share line, and account 20 also has fibre. Stay with her for every act.
 
-Time: about 15 minutes live. The short recording is the same path with the waits cut.
+Time: about 15 minutes. Spend the first five on the campaign, five on document shape and read distribution, then five on recovery. Skip the optional CDC overhead measurement if time is tight.
+
+Before the meeting, run `make prepare-campaign` and `make prepare-oracle` on the local synthetic stack. The latter creates the optional Oracle comparison objects. Refresh the snapshot after source changes. Check `PREFLIGHT_ONLY=1 SOURCES=oracle,duality,snapshot,mongo,secondary make benchmark`. Start with three MongoDB members if you plan a before/after demonstration. Do not remove a member from an existing environment just for the presentation.
 
 Open on **Architecture**. Leave **Under the hood** off. **Both** is the layout. **Her phone** and **Behind the phone** each go full screen if the room wants to lean in.
 
-Be fair about Oracle. RAC and Data Guard exist. The claim is cost, complexity, and time to scale, never "Oracle can't".
+Do not claim a cost or deployment-time advantage without the customer's numbers. This laptop has no RAC or Data Guard.
 
 Numbers on a laptop are a shape-of-the-work demo, not a benchmark.
 
@@ -20,13 +22,23 @@ Press **1** for phase 1. The switches under the phase buttons start on Oracle.
 
 ## Phase 1 — Lift and shift, ODL alongside
 
-**Say.** "They already decided the first move. The critical app goes to Oracle 26ai, with the driver it has today. No code change. The lifted app and every channel keep reading Oracle. CDC fills an operational data layer beside that, and nothing reads it until you flip a channel. MyTelco has a switch. The call centre has its own. Each one starts on Oracle. Flip one, and flip it back. The other stays. The 10 to 20 legacy apps still read last night's billing file."
+**Say.** "It's 8 PM. We're sending a 5G offer to our customers. They open the app to check their lines. What happens to the agent already on the phone with a customer? The core app stays on Oracle. We can move each digital channel separately."
+
+### Run the campaign
+
+On **Capacity**, run **Profile and all lines**, **Indexed SQL** versus **Primary**. Check that the responses match. Each path gets the same trace while a separate stream of Oracle joins continues. Check errors, drops and throughput before reading either p95. Repeat at a different rate or in reverse order. Export CSV.
+
+**Say.** "The number I care about is legacy p95. Can we keep serving the app without slowing the CRM?" If there's no measurable difference, say so. The laptop may have enough spare capacity for both.
+
+Try **Account lookup** as the simple control. Then compare **JSON Duality** and **Stored JSON snapshot**. Duality exposes current relational data as a document. A stored copy trades refresh work and freshness for less work at read time. Show the matched response for อัง. For **Profile + billing + loyalty**, explain that both feeds are synthetic fixtures. MongoDB stores them with the account; Oracle paths combine them in application code. There are no simulated network delays.
+
+Return to Architecture, phase 1.
 
 **Point.** Both switches, on Oracle. Then the legacy billing report. Its data age says last night.
 
 **Tap, on the phone.** Home, then **กดรับโปร**.
 
-**Say, pointing at her milliseconds, then at the Oracle box.** "That number is the join, on the JDBC driver they already have. The CPU on the box is a share of the cores this container may use. 100 would be all of them. RAC would absorb a night like this. It would not be ready by Friday. The billing report is still last night's file."
+**Say.** "Both promo paths now do a small indexed lookup. The phone measures the round trip. The demo uses node-oracledb, while the lifted application in the drawing keeps JDBC. Container CPU is not a measure of how close Oracle Free is to its edition limit."
 
 **Takeaway.** The lift does not depend on anyone reading MongoDB. The ODL is being filled. The switch is how a channel tries it, and how they undo that.
 
@@ -78,11 +90,13 @@ WHERE accountId = 'CA00000020'
 
 **Click.** *When things fail*. **Kill primary**. Stay on Architecture, phase 2.
 
-**Say, while the marker moves.** "That was the MongoDB primary. The number is the election. Her phone did not get an error page. Oracle does this too, with RAC or Data Guard. This is three containers, not a project."
+**Say, while the marker moves.** "That was the MongoDB primary. Read the election time and the first successful primary read separately. Count the failed probes. A phone displaying its last screen doesn't tell us whether a new read succeeded."
 
 **Tap.** Bill, then Home. If **กำลังเชื่อมต่อใหม่** appears, let it disappear.
 
 **Click.** **Restore MongoDB**.
+
+Once the member rejoins, click **Pause and resume CDC**. Watch the source state and the version of the first line. Read the phone while the source pauses. Wait for the version to catch up before proceeding. The marker time includes the pause and polling interval, not just replication.
 
 **Tap.** Search, type `แพ็กเกจ` or `อัง`. On the diagram, mongot lights for that search.
 
@@ -105,19 +119,19 @@ curl -s -H "x-api-key: odl-demo" \
 
 **Click.** **Kill Oracle**.
 
-**Say.** "CustomerProfileDB is down. The write-back line is dashed. The waiting count is the outbox. Lost stays at zero."
+**Say.** "CustomerProfileDB is down. The waiting count is the outbox. We cannot verify new assets in Oracle yet."
 
 **Tap.** Home. The balance is still there. Add-ons. Buy **อีซิม 5G**.
 
 **Say.** "Activating means RETRYING. The order is committed with her document. Oracle will be told when it comes back."
 
-**Click.** **Restore Oracle**. Stay on Architecture. The count drains. The line goes solid. 0 lost does not move. Her chip flips to active with no reload.
+**Click.** **Restore Oracle**. When the queue drains, press **Reconcile purchases**. Compare customer orders, events and actual Oracle add-ons. Top-ups are not independently verifiable. Treat missing assets or mismatches as a failed check.
 
-**Click.** *Capacity*. Press **Add a node**.
+**Click.** *Capacity*. Choose indexed SQL and **Secondary reads**, then run the comparison. Press **Add a node** if mongo4 is absent.
 
 **Say.** "A fourth member joins as read-only, with no vote. The voters stay mongo1, mongo2, and mongo3, an odd number, so this node cannot become primary. It adds read capacity. It does not change the election, and it is not sharding."
 
-**Tap.** Claim promo again. She is still fast.
+**Repeat** the same campaign. Read the node counts and optime gaps. Do not promise a throughput gain. Use the separate sharding lab for write distribution.
 
 **Press.** **Add eSIM / 5G add-on** on *What the agent sees* if you want the extra tile. It appears on her phone with no app release and no ALTER TABLE. Come back to Architecture.
 
@@ -159,4 +173,4 @@ curl -s "http://localhost:3000/api/legacy/billing?phase=2"
 | She buys in phase 1 and the banner says purchases pause | There is no outbox yet. Press 3 for the write. |
 | Name search is briefly empty after Kill primary | `mongot` is reconnecting to the new primary. Wait a few seconds and search again. The analyzer is still `lucene.thai`. |
 | Election takes longer than a few seconds | That is the real election. Read the timer. Do not apologise for it. |
-| Activating sits there after Restore Oracle | Oracle's listener is still opening. Leave the chip on screen. Lost stays 0. It flips to active with no reload. |
+| Activating sits there after Restore Oracle | Check Oracle connectivity, retries and reconciliation. Do not report success until the asset is verified. |

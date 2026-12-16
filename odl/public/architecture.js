@@ -218,7 +218,7 @@ function paint(view) {
 
   setText(".phone-label", show.phoneRead && phone.flowing ? (phone.ms == null ? "reading" : `${phone.ms} ms`) : "");
   setText(".agent-label", show.agentRead && agent.flowing ? "reading" : "");
-  setText(".direct-label", show.direct && direct.flowing ? (direct.ms == null ? "JDBC" : `${direct.ms} ms · JDBC`) : "");
+  setText(".direct-label", show.direct && direct.flowing ? (direct.ms == null ? "node-oracledb" : `${direct.ms} ms · node-oracledb`) : "");
   document.querySelector(".phone-label")?.classList.toggle("is-off", !show.phoneRead);
   document.querySelector(".agent-label")?.classList.toggle("is-off", !show.agentRead);
   document.querySelector(".direct-label")?.classList.toggle("is-off", !show.direct);
@@ -231,9 +231,13 @@ function paint(view) {
   setText(".cdc-label", cdcLabelText(cdc));
   document.querySelector(".cdc-label")?.classList.toggle("is-down", Boolean(cdc.down));
   const back = view.edges.writeback;
-  setText(".write-label", back.tone === "waiting"
-    ? `Outbox · ${back.retrying + back.pending} waiting`
-    : "Outbox · in sync");
+  const queue = {
+    waiting: `Outbox · ${view.orders.waiting} waiting`,
+    synced: "Outbox · drained",
+    unknown: "Outbox · check status",
+    unavailable: "Outbox · unavailable",
+  };
+  setText(".write-label", queue[back.tone]);
 
   const oracle = document.getElementById("node-oracle");
   oracle.classList.toggle("hot", view.oracle.hot);
@@ -269,8 +273,8 @@ function paint(view) {
   setText(".election-label", election.trim());
 
   const lost = document.querySelector(".lost-label");
-  lost.textContent = `${view.orders.lost} lost`;
-  lost.classList.toggle("bad", view.orders.lost !== 0);
+  lost.textContent = view.orders.lost == null ? "" : `${view.orders.lost} lost`;
+  lost.classList.toggle("bad", view.orders.lost > 0);
 
   let status = "";
   const oracleDown = view.oracle.phase === "down" || view.oracle.phase === "starting";
@@ -278,7 +282,7 @@ function paint(view) {
     const mine = view.readPaths?.mytelco === "mongo" ? "MongoDB" : "Oracle";
     const desk = view.readPaths?.agent === "mongo" ? "MongoDB" : "Oracle";
     status = `Maintenance window. MyTelco is on ${mine}. The call centre is on ${desk}. A channel left on Oracle cannot reach the database. A channel flipped to MongoDB keeps home, the bill, the balance, the lines, and search. Purchases pause: there is no outbox yet. At a real cutover, CDC is re-pointed to the new 26ai.`;
-  } else if (show.writeback && oracleDown) status = "Oracle is down. Waiting writes are in the outbox, not lost.";
+  } else if (show.writeback && oracleDown) status = "Oracle is down. Check purchases after the outbox drains.";
   const caption = document.getElementById("arch-caption");
   if (caption) caption.textContent = [view.caption, status].filter(Boolean).join(" ");
   for (const button of document.querySelectorAll("[data-phase]")) {

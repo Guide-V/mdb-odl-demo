@@ -57,10 +57,14 @@ export function buildArchitecture({
   const searchLit = recentCount(activity.search, now, SEARCH_FRESH_MS) > 0;
   const cdcAge = Number.isFinite(cdcAt) ? now - cdcAt : null;
   const cdcFlowing = cdcAge != null && cdcAge >= 0 && cdcAge < CDC_FRESH_MS;
-  const retrying = orders.retrying || 0;
-  const pending = orders.pending || 0;
-  const lost = orders.lost || 0;
-  const waiting = oraclePhase === "down" || oraclePhase === "starting" || retrying + pending > 0;
+  const unavailable = orders.unavailable || !Number.isFinite(orders.retrying) || !Number.isFinite(orders.pending);
+  const retrying = unavailable ? null : orders.retrying;
+  const pending = unavailable ? null : orders.pending;
+  const lost = unavailable ? null : orders.lost ?? null;
+  const waiting = unavailable ? null : retrying + pending;
+  const paused = oraclePhase === "down" || oraclePhase === "starting";
+  const tone = unavailable ? "unavailable" : orders.unclassified ? "unknown"
+    : paused || waiting > 0 ? "waiting" : "synced";
   const ftpAt = Date.parse(legacy.ftp?.exportedAt || "");
   const sqlAt = Number(legacy.sql?.at);
   const apiAt = Number(legacy.api?.at);
@@ -104,6 +108,11 @@ export function buildArchitecture({
     mongo: {
       phase: mongo.phase || "idle",
       electionMs: Number.isFinite(mongo.electionMs) ? mongo.electionMs : null,
+      readProbePhase: mongo.readProbePhase || "idle",
+      readRecoveryMs: mongo.readRecoveryMs ?? null,
+      readInterruptionMs: mongo.readInterruptionMs ?? null,
+      readsOk: mongo.readsOk ?? 0,
+      readsFailed: mongo.readsFailed ?? 0,
       electing: mongo.phase === "electing",
       startedAt: Number.isFinite(mongo.startedAt) ? mongo.startedAt : null,
       showElection: mongo.phase === "electing"
@@ -112,7 +121,7 @@ export function buildArchitecture({
       newPrimary: mongo.newPrimary ? memberId(mongo.newPrimary) : null,
     },
     members: viewMembers,
-    orders: { retrying, pending, lost, waiting: retrying + pending },
+    orders: { retrying, pending, lost, waiting },
     edges: {
       phoneRead: {
         flowing: phoneReads > 0,
@@ -121,7 +130,7 @@ export function buildArchitecture({
       },
       agentRead: { flowing: agentReads > 0, count: agentReads },
       cdc: { flowing: cdcFlowing && !cdcDown, ageMs: cdcAge, down: Boolean(cdcDown) },
-      writeback: { tone: waiting ? "waiting" : "synced", retrying, pending, lost },
+      writeback: { tone, retrying, pending, lost },
       search: { lit: searchLit },
       export: {
         flowing: Number.isFinite(ftpAt),
@@ -167,7 +176,7 @@ export function buildArchitecture({
 
 export const PHASE_CAPTIONS = {
   live: "Live. This laptop is running phase 3: channels read and write MongoDB, the outbox keeps Oracle current, and a legacy app calls the Customer 360 API.",
-  1: "Phase 1, lift and shift, with the ODL alongside. The lifted app and every channel keep reading Oracle, the same code and the same JDBC driver. CDC fills the ODL beside it, and nothing reads from it until a channel is flipped. Flip that channel back and it reads Oracle again. The legacy apps stay on last night's file.",
+  1: "Phase 1. The lifted app keeps the same JDBC driver. The demo channels use node-oracledb for Oracle reads. CDC builds Customer 360. Move either channel to MongoDB or switch it back. Legacy reports stay on last night's file.",
   2: "Phase 2, move read paths when a channel is ready. The channels read the ODL. The billing report uses the SQL Interface. The other legacy apps stay on the file. The lifted app does not change.",
   3: "Phase 3, Y-loading. Channels write to MongoDB. The outbox keeps Oracle, the system of record, in sync. A legacy app calls the Customer 360 API. Legacy modules retire one at a time.",
 };

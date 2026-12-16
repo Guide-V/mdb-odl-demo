@@ -70,7 +70,7 @@ export function visibilityFor(phase) {
 export const SAMPLE_TEXT = {
   phone: "132 ms",
   agent: "reading",
-  direct: "132 ms · JDBC",
+  direct: "132 ms · node-oracledb",
   cdc: "CDC · last change 88m ago",
   write: "Outbox · 12 waiting",
   election: "Election 4.1s · primary mongo3",

@@ -215,7 +215,7 @@ card.addEventListener("click", (event) => {
 document.addEventListener("click", (event) => {
   if (!on || revealing || card.contains(event.target)) return;
   const current = step();
-  if (current.kind === "command") return;
+  if (current.kind === "command" || current.kind === "manual") return;
   if (event.target.closest(current.target)) go(index + 1);
 }, true);
 
