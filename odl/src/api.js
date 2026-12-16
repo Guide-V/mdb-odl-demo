@@ -5,6 +5,9 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import oracledb from "oracledb";
+import { readCampaign } from "./campaign.js";
+import { campaignReaders, oraclePool, pooled } from "./campaign-db.js";
+import { lagByMember, pauseWindow, sourceState } from "./cdc-drill.js";
 import { mongoClient } from "./mongo.js";
 import { createDrills } from "./drills.js";
 import { addFourthMember } from "./scale.js";
@@ -14,7 +17,7 @@ import {
 } from "./validate.js";
 import {
   accountTreeSql, addressTreeSql, assetTreeSql, billTreeSql, legacyJoinSql, linkTreeSql,
-  oracleConnectString, updateAssetSql, zipTreeSql,
+  touchAssetSql, updateAssetSql, zipTreeSql,
 } from "./legacysql.js";
 import { ODL_DB, RAW_DB } from "./tables.js";
 import { nameSearchPipeline, withPersonaFirst } from "./search.js";
@@ -65,18 +68,8 @@ function send(res, status, body) {
   res.end(payload);
 }
 
-async function withOracle(fn) {
-  const connection = await oracledb.getConnection({
-    user: "CPDB",
-    password: process.env.CPDB_PASSWORD || "Cpdb26ai",
-    connectString: oracleConnectString(),
-  });
-  try {
-    return await fn(connection);
-  } finally {
-    await connection.close();
-  }
-}
+const withOracle = pooled(await oraclePool());
+const readers = campaignReaders(withOracle, customer360);
 
 async function nextPurchaseSeq(session) {
   const doc = await counters.findOneAndUpdate(
@@ -101,7 +94,8 @@ async function careFor(accountId) {
   const started = Date.now();
   const doc = await customer360.findOne({ _id: accountId });
   if (!doc) return null;
-  const care = selfCareView(doc, { outboxByOrder: await orderStatusMap(accountId) });
+  const outboxByOrder = doc.extensions?.orders?.length ? await orderStatusMap(accountId) : new Map();
+  const care = selfCareView(doc, { outboxByOrder });
   return { source: "customer360", ms: Date.now() - started, care };
 }
 
@@ -110,7 +104,8 @@ async function oracleCare(accountId) {
   const rows = await legacyRows(accountId);
   const doc = legacyCustomer(rows);
   if (!doc) return null;
-  return { source: "oracle", via: "jdbc", ms: Date.now() - started, care: selfCareView(doc) };
+  const care = selfCareView(doc);
+  return { source: "oracle", via: "node-oracledb", ms: Date.now() - started, care };
 }
 
 function unreachable() {
@@ -128,7 +123,6 @@ async function oracleIsDown() {
 
 async function careForChannel(accountId, channel) {
   if (!channelReadsOracle(demoPhase, readPaths, channel)) return careFor(accountId);
-  if (await oracleIsDown()) throw unreachable();
   try {
     return await oracleCare(accountId);
   } catch (error) {
@@ -251,39 +245,22 @@ async function createPurchase(body) {
 }
 
 async function claimPromo(accountId) {
-  if (channelReadsOracle(demoPhase, readPaths, "mytelco")) {
-    if (await oracleIsDown()) throw unreachable();
-    let care;
-    try {
-      care = await oracleCare(accountId);
-    } catch (error) {
-      if (error instanceof RequestError) throw error;
-      throw unreachable();
-    }
-    if (!care) throw new RequestError(404, "EX5007", "Customer was not found");
-    return {
-      source: "oracle",
-      via: "jdbc",
-      granted: true,
-      accountId: care.care.accountId,
-      name: care.care.name,
-      offer: promoOffer(),
-      ms: care.ms,
-    };
-  }
-  const started = Date.now();
-  const doc = await customer360.findOne(
-    { _id: accountId },
-    { projection: { name: 1, accountId: 1, accountNo: 1 } },
-  );
+  const oracle = channelReadsOracle(demoPhase, readPaths, "mytelco");
+  const started = performance.now();
+  const doc = oracle
+    ? await readers.oracle(accountId, "lookup", "oracle").catch(() => { throw unreachable(); })
+    : await customer360.findOne(
+      { _id: accountId }, { projection: { name: 1, accountId: 1, accountNo: 1, status: 1 } },
+    );
   if (!doc) throw new RequestError(404, "EX5007", "Customer was not found");
   return {
-    source: "customer360",
+    source: oracle ? "oracle" : "customer360",
+    via: oracle ? "node-oracledb" : "mongodb",
     granted: true,
     accountId: doc.accountId || doc._id,
     name: doc.name,
     offer: promoOffer(),
-    ms: Date.now() - started,
+    ms: Math.round(performance.now() - started),
   };
 }
 
@@ -595,10 +572,9 @@ function loadView() {
 async function refreshOracleCpu() {
   try {
     const reading = await readOracleCpu();
-    if (!reading) return;
-    oracleCpuCache = { share: reading.share, cores: reading.cores };
+    oracleCpuCache = { share: reading?.share ?? null, cores: reading?.cores ?? null };
   } catch {
-    // Keep the last share. The next sample tries again.
+    oracleCpuCache = { share: null, cores: null };
   }
 }
 
@@ -637,7 +613,9 @@ async function redoBytes() {
 
 async function setCdcPaused(paused) {
   const action = paused ? "pause" : "resume";
-  const response = await fetch(`${CONNECT_URL}/connectors/${CDC_SOURCE}/${action}`, { method: "PUT" });
+  const response = await fetch(`${CONNECT_URL}/connectors/${CDC_SOURCE}/${action}`, {
+    method: "PUT", signal: AbortSignal.timeout(4000),
+  });
   if (!response.ok && response.status !== 202 && response.status !== 204) {
     throw new Error(`CDC ${action} returned ${response.status}`);
   }
@@ -685,13 +663,11 @@ async function sampleImpactWindow(ms = 15000) {
 }
 
 async function measureCdcImpact() {
-  if (cdcMeasuring) return { status: "measuring", ...(cdcImpact || {}) };
+  if (cdcMeasuring) throw Object.assign(new Error("CDC drill already running."), { status: 409 });
   cdcMeasuring = true;
   try {
     const running = await sampleImpactWindow();
-    await setCdcPaused(true);
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    const paused = await sampleImpactWindow();
+    const paused = await pauseWindow(cdcControl, () => sampleImpactWindow());
     cdcImpact = {
       status: "ready",
       ...impactDelta(running, paused),
@@ -699,32 +675,71 @@ async function measureCdcImpact() {
     };
     return cdcImpact;
   } finally {
-    await setCdcPaused(false).catch((error) => log(`CDC resume: ${error.message}`));
     cdcMeasuring = false;
   }
 }
+
+const cdcControl = {
+  setPaused: setCdcPaused,
+  async state() {
+    const response = await fetch(`${CONNECT_URL}/connectors/${CDC_SOURCE}/status`, {
+      signal: AbortSignal.timeout(2000),
+    });
+    return response.ok ? sourceState(await response.json()) : "UNKNOWN";
+  },
+};
 
 let cdcHealth = { down: false, at: 0 };
 
 async function cdcConnectorDown() {
   if (Date.now() - cdcHealth.at < 5000) return cdcHealth.down;
   try {
-    const response = await fetch(`${CONNECT_URL}/connectors/${CDC_SOURCE}/status`, {
-      signal: AbortSignal.timeout(800),
-    });
-    if (!response.ok) {
-      cdcHealth = { down: true, at: Date.now() };
-      return true;
-    }
-    const body = await response.json();
-    const taskDown = (body.tasks || []).some((task) => task.state === "FAILED");
-    const down = body.connector?.state === "FAILED" || taskDown;
+    const down = await cdcControl.state() !== "RUNNING";
     cdcHealth = { down, at: Date.now() };
     return down;
   } catch {
-    cdcHealth = { ...cdcHealth, at: Date.now() };
+    cdcHealth = { down: true, at: Date.now() };
     return cdcHealth.down;
   }
+}
+
+const probeAsset = "AI00000020";
+let marker = null;
+
+async function runCdcDrill() {
+  if (cdcMeasuring) throw Object.assign(new Error("CDC drill already running."), { status: 409 });
+  cdcMeasuring = true;
+  try {
+    await pauseWindow(cdcControl, async () => {
+      const version = await withOracle(async (connection) => {
+        const result = await connection.execute(`${touchAssetSql} RETURNING modification_num INTO :version`,
+          { row_id: probeAsset, version: { dir: oracledb.BIND_OUT, type: oracledb.NUMBER } }, { autoCommit: true });
+        if (!result.rowsAffected) throw new Error("Persona asset not seeded");
+        return result.outBinds.version[0];
+      });
+      marker = { version, committed: Date.now(), observed: null };
+      await new Promise((resolve) => setTimeout(resolve, 10000));
+    });
+    return { resumed: true };
+  } finally {
+    cdcMeasuring = false;
+  }
+}
+
+async function telemetry() {
+  const [source, status, state, doc] = await Promise.all([
+    cdcControl.state().catch(() => "UNKNOWN"),
+    client.db("admin").command({ replSetGetStatus: 1 }, { timeoutMS: 1200 }).catch(() => null),
+    odl.collection("projector_state").findOne({ _id: "main" }, { timeoutMS: 1200 }).catch(() => null),
+    customer360.findOne({ _id: PERSONA_ID }, { projection: { billingAccounts: 1 }, timeoutMS: 1200 }).catch(() => null),
+  ]);
+  const version = doc?.billingAccounts.flatMap((b) => b.serviceAccounts)
+    .flatMap((s) => s.assets).find((a) => a.rowId === probeAsset)?.modificationNum ?? null;
+  if (marker && version != null && version >= marker.version) marker.observed ??= Date.now();
+  return {
+    source, version, marker, now: Date.now(), batch: state?.updatedAt ?? null,
+    lag: lagByMember(status?.members ?? []), cpu: oracleCpuCache.share,
+  };
 }
 
 async function architectureSnapshot(phase = demoPhase) {
@@ -849,6 +864,8 @@ async function customerApi(accountId, key) {
 const drills = createDrills({
   client,
   probeUri: uri,
+  customer360,
+  withOracle,
   outbox,
   oraclePing: async () => {
     try {
@@ -878,6 +895,25 @@ readyCatalog();
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
+    if (req.method === "GET" && url.pathname === "/api/bench/telemetry") {
+      res.setHeader("cache-control", "no-store");
+      send(res, 200, await telemetry());
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/drills/cdc") {
+      send(res, 200, await runCdcDrill());
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/bench/read") {
+      res.setHeader("cache-control", "no-store");
+      try {
+        send(res, 200, await readCampaign(Object.fromEntries(url.searchParams), readers));
+      } catch (error) {
+        if (![400, 404, 409].includes(error.status)) throw error;
+        send(res, error.status, { message: error.message });
+      }
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/customer-account/v3/customer/accounts") {
       const created = await createAccount(await readJson(req));
       send(res, 200, created);
@@ -1054,6 +1090,11 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/drills") {
       send(res, 200, await drills.statusView());
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/drills/reconcile") {
+      res.setHeader("cache-control", "no-store");
+      send(res, 200, await drills.reconcilePurchases());
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/drills/kill-primary") {

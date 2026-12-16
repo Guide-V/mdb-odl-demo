@@ -1,21 +1,15 @@
 -- Deterministic synthetic CustomerProfileDB seed. Fully fake people.
 --
--- For each customer n in 1..SEED_ACCOUNTS:
---   always: 1 Customer, 1 Billing, 1 Service, 1 line,
---           1 residential address + Primary link,
---           1 billing address + Billing link, 1 billing profile
---   MOD(n,10)=0: a second line on the primary service account
---   MOD(n,10)=5: a second service account and its line
---   MOD(n,20)=0: a second billing account, its address, link,
---           billing profile, service account, and line
+-- laptop: original 192000 rows plus postcodes at 20000 customers.
+-- mixed: MOD(41*n + 70, 100) permutes each block of 100 customers.
+--   00..54 individual: 1 billing / 1 service  / 1 line
+--   55..84 family:     1 billing / 2 services / 3 lines
+--   85..96 converged:  2 billing / 2 services / 3 lines (including fibre)
+--   97..99 SME:        2 billing / 4 services / 6 lines (including fibre)
+-- Both keep AJ00000010 and customer 20's original converged tree.
 --
--- At 20000 customers that is 192000 rows plus the CP_ZIPCODE lookup.
--- Account numbers are 4 || YY || 11-digit seq. The sequence values used
--- here stay in the low millions. CP_ACCOUNT_NUM_SEQ is then restarted
--- just above the highest value, and its MAXVALUE is 89999999999 so it
--- cannot reach the ODL counter (90000000000).
---
--- Row-id prefixes: CA BA BB SA SB SC / AR AB AC / LK LB LC / BP BQ / AI AJ AK AL
+-- Account numbers are 4 || YY || 11-digit seq. Each account role owns a
+-- disjoint 10-million block, below the ODL counter (90000000000).
 
 SET DEFINE ON SQLBLANKLINES ON VERIFY OFF FEEDBACK ON SERVEROUTPUT ON LINESIZE 220 PAGESIZE 100
 WHENEVER SQLERROR EXIT SQL.SQLCODE
@@ -25,11 +19,14 @@ ALTER SESSION SET CURRENT_SCHEMA = CPDB;
 ALTER SESSION SET NLS_LENGTH_SEMANTICS = CHAR;
 ALTER SESSION SET NLS_DATE_LANGUAGE = AMERICAN;
 
-PROMPT telco-odl: checking SEED_ACCOUNTS=&seed_n
+PROMPT telco-odl: checking SEED_ACCOUNTS=&seed_n SEED_PROFILE=&seed_profile
 
 BEGIN
-  IF TO_NUMBER('&seed_n') < 1 OR TO_NUMBER('&seed_n') > 200000 THEN
-    RAISE_APPLICATION_ERROR(-20001, 'SEED_ACCOUNTS must be between 1 and 200000');
+  IF NOT REGEXP_LIKE('&seed_n', '^[1-9][0-9]{1,6}$') OR TO_NUMBER('&seed_n') NOT BETWEEN 20 AND 1000000 THEN
+    RAISE_APPLICATION_ERROR(-20001, 'SEED_ACCOUNTS must be between 20 and 1000000');
+  END IF;
+  IF '&seed_profile' NOT IN ('laptop', 'mixed') THEN
+    RAISE_APPLICATION_ERROR(-20003, 'SEED_PROFILE must be laptop or mixed');
   END IF;
 END;
 /
@@ -37,10 +34,8 @@ END;
 CREATE OR REPLACE PACKAGE cp_seed AS
   FUNCTION national_id(n NUMBER) RETURN VARCHAR2 DETERMINISTIC;
   FUNCTION id_ok(p_id VARCHAR2) RETURN NUMBER DETERMINISTIC;
-  FUNCTION mobile(n NUMBER, line_no NUMBER) RETURN VARCHAR2 DETERMINISTIC;
   FUNCTION given_name(n NUMBER) RETURN VARCHAR2 DETERMINISTIC;
   FUNCTION family_name(n NUMBER) RETURN VARCHAR2 DETERMINISTIC;
-  FUNCTION full_name(n NUMBER) RETURN VARCHAR2 DETERMINISTIC;
 END cp_seed;
 /
 
@@ -88,17 +83,6 @@ CREATE OR REPLACE PACKAGE BODY cp_seed AS
     RETURN 0;
   END;
 
-  FUNCTION mobile(n NUMBER, line_no NUMBER) RETURN VARCHAR2 DETERMINISTIC IS
-    prefix VARCHAR2(2);
-  BEGIN
-    prefix := CASE MOD(n + line_no, 3)
-                WHEN 0 THEN '06'
-                WHEN 1 THEN '08'
-                ELSE '09'
-              END;
-    RETURN prefix || LPAD(TO_CHAR(n), 7, '0') || TO_CHAR(line_no);
-  END;
-
   FUNCTION given_name(n NUMBER) RETURN VARCHAR2 DETERMINISTIC IS
     male SYS.ODCIVARCHAR2LIST := SYS.ODCIVARCHAR2LIST(
       'สมชาย', 'สมศักดิ์', 'วิชัย', 'สุรชัย', 'ประเสริฐ',
@@ -134,10 +118,6 @@ CREATE OR REPLACE PACKAGE BODY cp_seed AS
     RETURN families(MOD((n - 1) * 7, families.COUNT) + 1);
   END;
 
-  FUNCTION full_name(n NUMBER) RETURN VARCHAR2 DETERMINISTIC IS
-  BEGIN
-    RETURN given_name(n) || ' ' || family_name(n);
-  END;
 END cp_seed;
 /
 
@@ -214,15 +194,13 @@ INSERT INTO cp_zipcode (zipcode, subdistrict_th, district_th, province_th, subdi
 
 PROMPT telco-odl: building customer keys
 
-CREATE TABLE cp_seed_n (
-  n  NUMBER PRIMARY KEY,
-  dt DATE NOT NULL
-);
-
-INSERT INTO cp_seed_n (n, dt)
-SELECT LEVEL, DATE '2021-01-04' + MOD(LEVEL * 17, 1800)
-  FROM dual
-CONNECT BY LEVEL <= &seed_n;
+CREATE GLOBAL TEMPORARY TABLE cp_seed_n (
+  n          NUMBER NOT NULL,
+  dt         DATE NOT NULL,
+  first_name VARCHAR2(80 CHAR) NOT NULL,
+  last_name  VARCHAR2(80 CHAR) NOT NULL,
+  cohort     VARCHAR2(12) NOT NULL
+) ON COMMIT DELETE ROWS;
 
 CREATE TABLE cp_seed_zip (
   rn             NUMBER PRIMARY KEY,
@@ -239,277 +217,156 @@ SELECT ROW_NUMBER() OVER (ORDER BY zipcode),
        zipcode, subdistrict_th, district_th, province_th
   FROM cp_zipcode;
 
-PROMPT telco-odl: loading accounts
+PROMPT telco-odl: loading synthetic customer trees
 
-INSERT INTO cp_account (
-  row_id, account_num, account_type, parent_row_id, root_row_id,
-  first_name, last_name, name, national_id, status_cd, currency_cd,
-  modification_num, created, last_upd, created_by, last_upd_by
-)
-SELECT 'CA' || LPAD(n, 8, '0'),
-       '4' || TO_CHAR(dt, 'YY') || LPAD(n, 11, '0'),
-       'Customer',
-       NULL,
-       'CA' || LPAD(n, 8, '0'),
-       cp_seed.given_name(n),
-       cp_seed.family_name(n),
-       cp_seed.full_name(n),
-       cp_seed.national_id(n),
-       'Active',
-       'THB',
-       0, dt, dt, 'SEED', 'SEED'
-  FROM cp_seed_n;
-
-INSERT INTO cp_account (
-  row_id, account_num, account_type, parent_row_id, root_row_id,
-  first_name, last_name, name, national_id, status_cd, currency_cd,
-  modification_num, created, last_upd, created_by, last_upd_by
-)
-SELECT 'BA' || LPAD(n, 8, '0'),
-       '4' || TO_CHAR(dt, 'YY') || LPAD(10000000 + n, 11, '0'),
-       'Billing',
-       'CA' || LPAD(n, 8, '0'),
-       'CA' || LPAD(n, 8, '0'),
-       cp_seed.given_name(n),
-       cp_seed.family_name(n),
-       cp_seed.full_name(n),
-       NULL,
-       'Active',
-       'THB',
-       0, dt, dt, 'SEED', 'SEED'
-  FROM cp_seed_n;
-
-INSERT INTO cp_account (
-  row_id, account_num, account_type, parent_row_id, root_row_id,
-  first_name, last_name, name, national_id, status_cd, currency_cd,
-  modification_num, created, last_upd, created_by, last_upd_by
-)
-SELECT 'BB' || LPAD(n, 8, '0'),
-       '4' || TO_CHAR(dt, 'YY') || LPAD(20000000 + n, 11, '0'),
-       'Billing',
-       'CA' || LPAD(n, 8, '0'),
-       'CA' || LPAD(n, 8, '0'),
-       cp_seed.given_name(n),
-       cp_seed.family_name(n),
-       cp_seed.full_name(n),
-       NULL,
-       'Active',
-       'THB',
-       0, dt, dt, 'SEED', 'SEED'
-  FROM cp_seed_n
- WHERE MOD(n, 20) = 0;
-
-INSERT INTO cp_account (
-  row_id, account_num, account_type, parent_row_id, root_row_id,
-  first_name, last_name, name, national_id, status_cd, currency_cd,
-  modification_num, created, last_upd, created_by, last_upd_by
-)
-SELECT 'SA' || LPAD(n, 8, '0'),
-       '4' || TO_CHAR(dt, 'YY') || LPAD(30000000 + n, 11, '0'),
-       'Service',
-       'BA' || LPAD(n, 8, '0'),
-       'CA' || LPAD(n, 8, '0'),
-       cp_seed.given_name(n),
-       cp_seed.family_name(n),
-       cp_seed.full_name(n),
-       NULL,
-       'Active',
-       'THB',
-       0, dt, dt, 'SEED', 'SEED'
-  FROM cp_seed_n;
-
-INSERT INTO cp_account (
-  row_id, account_num, account_type, parent_row_id, root_row_id,
-  first_name, last_name, name, national_id, status_cd, currency_cd,
-  modification_num, created, last_upd, created_by, last_upd_by
-)
-SELECT 'SB' || LPAD(n, 8, '0'),
-       '4' || TO_CHAR(dt, 'YY') || LPAD(40000000 + n, 11, '0'),
-       'Service',
-       'BA' || LPAD(n, 8, '0'),
-       'CA' || LPAD(n, 8, '0'),
-       cp_seed.given_name(n),
-       cp_seed.family_name(n),
-       cp_seed.full_name(n),
-       NULL,
-       'Active',
-       'THB',
-       0, dt, dt, 'SEED', 'SEED'
-  FROM cp_seed_n
- WHERE MOD(n, 10) = 5;
-
-INSERT INTO cp_account (
-  row_id, account_num, account_type, parent_row_id, root_row_id,
-  first_name, last_name, name, national_id, status_cd, currency_cd,
-  modification_num, created, last_upd, created_by, last_upd_by
-)
-SELECT 'SC' || LPAD(n, 8, '0'),
-       '4' || TO_CHAR(dt, 'YY') || LPAD(50000000 + n, 11, '0'),
-       'Service',
-       'BB' || LPAD(n, 8, '0'),
-       'CA' || LPAD(n, 8, '0'),
-       cp_seed.given_name(n),
-       cp_seed.family_name(n),
-       cp_seed.full_name(n),
-       NULL,
-       'Active',
-       'THB',
-       0, dt, dt, 'SEED', 'SEED'
-  FROM cp_seed_n
- WHERE MOD(n, 20) = 0;
-
-PROMPT telco-odl: loading addresses, links, billing profiles, lines
-
-INSERT INTO cp_address (
-  row_id, addr_line1, subdistrict_th, district_th, province_th, zipcode,
-  country_cd, modification_num, created, last_upd, created_by, last_upd_by
-)
-SELECT 'AR' || LPAD(s.n, 8, '0'),
-       TO_CHAR(MOD(s.n * 13, 199) + 1) || '/' || TO_CHAR(MOD(s.n * 7, 40) + 1) || ' หมู่ ' || TO_CHAR(MOD(s.n, 12) + 1),
-       z.subdistrict_th, z.district_th, z.province_th, z.zipcode,
-       'TH', 0, s.dt, s.dt, 'SEED', 'SEED'
-  FROM cp_seed_n s
-  JOIN cp_seed_zip z ON z.rn = MOD(s.n - 1, z.cnt) + 1;
-
-INSERT INTO cp_address (
-  row_id, addr_line1, subdistrict_th, district_th, province_th, zipcode,
-  country_cd, modification_num, created, last_upd, created_by, last_upd_by
-)
-SELECT 'AB' || LPAD(s.n, 8, '0'),
-       TO_CHAR(MOD(s.n * 19, 199) + 1) || '/' || TO_CHAR(MOD(s.n * 11, 40) + 1) || ' หมู่ ' || TO_CHAR(MOD(s.n, 9) + 1),
-       z.subdistrict_th, z.district_th, z.province_th, z.zipcode,
-       'TH', 0, s.dt, s.dt, 'SEED', 'SEED'
-  FROM cp_seed_n s
-  JOIN cp_seed_zip z ON z.rn = MOD(s.n, z.cnt) + 1;
-
-INSERT INTO cp_address (
-  row_id, addr_line1, subdistrict_th, district_th, province_th, zipcode,
-  country_cd, modification_num, created, last_upd, created_by, last_upd_by
-)
-SELECT 'AC' || LPAD(s.n, 8, '0'),
-       TO_CHAR(MOD(s.n * 23, 199) + 1) || '/' || TO_CHAR(MOD(s.n * 5, 40) + 1) || ' หมู่ ' || TO_CHAR(MOD(s.n, 8) + 1),
-       z.subdistrict_th, z.district_th, z.province_th, z.zipcode,
-       'TH', 0, s.dt, s.dt, 'SEED', 'SEED'
-  FROM cp_seed_n s
-  JOIN cp_seed_zip z ON z.rn = MOD(s.n + 3, z.cnt) + 1
- WHERE MOD(s.n, 20) = 0;
-
-INSERT INTO cp_accnt_addr (row_id, account_id, address_id, addr_type_cd, modification_num, created, last_upd)
-SELECT 'LK' || LPAD(n, 8, '0'),
-       'CA' || LPAD(n, 8, '0'),
-       'AR' || LPAD(n, 8, '0'),
-       'Primary', 0, dt, dt
-  FROM cp_seed_n;
-
-INSERT INTO cp_accnt_addr (row_id, account_id, address_id, addr_type_cd, modification_num, created, last_upd)
-SELECT 'LB' || LPAD(n, 8, '0'),
-       'BA' || LPAD(n, 8, '0'),
-       'AB' || LPAD(n, 8, '0'),
-       'Billing', 0, dt, dt
-  FROM cp_seed_n;
-
-INSERT INTO cp_accnt_addr (row_id, account_id, address_id, addr_type_cd, modification_num, created, last_upd)
-SELECT 'LC' || LPAD(n, 8, '0'),
-       'BB' || LPAD(n, 8, '0'),
-       'AC' || LPAD(n, 8, '0'),
-       'Billing', 0, dt, dt
-  FROM cp_seed_n
- WHERE MOD(n, 20) = 0;
-
-INSERT INTO cp_bill_profile (row_id, account_id, bill_cycle, payment_method, bill_lang, modification_num, created, last_upd)
-SELECT 'BP' || LPAD(n, 8, '0'),
-       'BA' || LPAD(n, 8, '0'),
-       LPAD(MOD(n, 28) + 1, 2, '0'),
-       CASE MOD(n, 3) WHEN 0 THEN 'Cash' WHEN 1 THEN 'Direct Debit' ELSE 'Credit Card' END,
-       'TH', 0, dt, dt
-  FROM cp_seed_n;
-
-INSERT INTO cp_bill_profile (row_id, account_id, bill_cycle, payment_method, bill_lang, modification_num, created, last_upd)
-SELECT 'BQ' || LPAD(n, 8, '0'),
-       'BB' || LPAD(n, 8, '0'),
-       LPAD(MOD(n, 28) + 1, 2, '0'),
-       'Direct Debit',
-       'TH', 0, dt, dt
-  FROM cp_seed_n
- WHERE MOD(n, 20) = 0;
-
-INSERT INTO cp_asset_instance (
-  row_id, service_account_id, asset_num, msisdn, status_cd, product_name,
-  modification_num, created, last_upd
-)
-SELECT 'AI' || LPAD(n, 8, '0'),
-       'SA' || LPAD(n, 8, '0'),
-       'AST' || LPAD(n, 8, '0') || '1',
-       cp_seed.mobile(n, 1),
-       CASE WHEN MOD(n, 23) = 0 THEN 'Suspend - Debt' ELSE 'Active' END,
-       CASE MOD(n, 5)
-         WHEN 0 THEN '5G Max'
-         WHEN 1 THEN '5G Net 499'
-         WHEN 2 THEN '4G Unlimited'
-         WHEN 3 THEN 'Fibre 1 Gbps'
-         ELSE 'Family Share'
-       END,
-       0, dt, dt
-  FROM cp_seed_n;
-
-INSERT INTO cp_asset_instance (
-  row_id, service_account_id, asset_num, msisdn, status_cd, product_name,
-  modification_num, created, last_upd
-)
-SELECT 'AJ' || LPAD(n, 8, '0'),
-       'SA' || LPAD(n, 8, '0'),
-       'AST' || LPAD(n, 8, '0') || '2',
-       cp_seed.mobile(n, 2),
-       'Active',
-       'Family Share',
-       0, dt, dt
-  FROM cp_seed_n
- WHERE MOD(n, 10) = 0;
-
-INSERT INTO cp_asset_instance (
-  row_id, service_account_id, asset_num, msisdn, status_cd, product_name,
-  modification_num, created, last_upd
-)
-SELECT 'AK' || LPAD(n, 8, '0'),
-       'SB' || LPAD(n, 8, '0'),
-       'AST' || LPAD(n, 8, '0') || '3',
-       cp_seed.mobile(n, 3),
-       'Active',
-       '5G Net 499',
-       0, dt, dt
-  FROM cp_seed_n
- WHERE MOD(n, 10) = 5;
-
-INSERT INTO cp_asset_instance (
-  row_id, service_account_id, asset_num, msisdn, status_cd, product_name,
-  modification_num, created, last_upd
-)
-SELECT 'AL' || LPAD(n, 8, '0'),
-       'SC' || LPAD(n, 8, '0'),
-       'AST' || LPAD(n, 8, '0') || '4',
-       cp_seed.mobile(n, 4),
-       'Active',
-       'Fibre 1 Gbps',
-       0, dt, dt
-  FROM cp_seed_n
- WHERE MOD(n, 20) = 0;
-
-PROMPT telco-odl: checking the seed
-
+-- Bound CONNECT BY memory, deferred key checks and undo on Oracle Free.
+-- The startup marker gates the CDC snapshot until all batches are verified.
 DECLARE
-  n_seed    NUMBER;
-  n_mod10_0 NUMBER;
-  n_mod10_5 NUMBER;
-  n_mod20   NUMBER;
-  n_actual  NUMBER;
-  n_bad     NUMBER;
-  n_dist    NUMBER;
-  n_max     NUMBER;
+  batch_size CONSTANT PLS_INTEGER := 20000;
+  n_seed     CONSTANT PLS_INTEGER := &seed_n;
+  n_billing  NUMBER := 0;
+  n_services NUMBER := 0;
+  n_lines    NUMBER := 0;
+  n_actual   NUMBER;
+  n_bad      NUMBER;
+  n_dist     NUMBER;
+  n_max      NUMBER;
 BEGIN
-  SELECT COUNT(*) INTO n_seed FROM cp_seed_n;
-  SELECT COUNT(*) INTO n_mod10_0 FROM cp_seed_n WHERE MOD(n, 10) = 0;
-  SELECT COUNT(*) INTO n_mod10_5 FROM cp_seed_n WHERE MOD(n, 10) = 5;
-  SELECT COUNT(*) INTO n_mod20 FROM cp_seed_n WHERE MOD(n, 20) = 0;
+  FOR batch_no IN 0 .. TRUNC((n_seed - 1) / batch_size) LOOP
+    INSERT INTO cp_seed_n (n, dt, first_name, last_name, cohort)
+    WITH customers AS (
+      SELECT batch_no * batch_size + LEVEL AS n
+        FROM dual
+      CONNECT BY LEVEL <= LEAST(batch_size, n_seed - batch_no * batch_size)
+    )
+    SELECT n, DATE '2021-01-04' + MOD(n * 17, 1800),
+           cp_seed.given_name(n), cp_seed.family_name(n),
+           CASE
+             WHEN '&seed_profile' = 'laptop' THEN
+               CASE WHEN MOD(n, 20) = 0 THEN 'converged'
+                    WHEN MOD(n, 10) = 0 THEN 'shared'
+                    WHEN MOD(n, 10) = 5 THEN 'split'
+                    ELSE 'individual' END
+             WHEN MOD(41 * n + 70, 100) < 55 THEN 'individual'
+             WHEN MOD(41 * n + 70, 100) < 85 THEN 'family'
+             WHEN MOD(41 * n + 70, 100) < 97 THEN 'converged'
+             ELSE 'sme'
+           END
+      FROM customers;
+
+    INSERT INTO cp_account (
+      row_id, account_num, account_type, parent_row_id, root_row_id,
+      first_name, last_name, name, national_id, status_cd, currency_cd,
+      modification_num, created, last_upd, created_by, last_upd_by
+    )
+    WITH roles AS (
+      SELECT 'CA' AS code, 'Customer' AS kind, NULL AS parent_code, 0 AS seq_block FROM dual
+      UNION ALL SELECT 'BA', 'Billing', 'CA', 1 FROM dual
+      UNION ALL SELECT 'BB', 'Billing', 'CA', 2 FROM dual
+      UNION ALL SELECT 'SA', 'Service', 'BA', 3 FROM dual
+      UNION ALL SELECT 'SB', 'Service', 'BA', 4 FROM dual
+      UNION ALL SELECT 'SC', 'Service', 'BB', 5 FROM dual
+      UNION ALL SELECT 'SD', 'Service', 'BB', 6 FROM dual
+    )
+    SELECT code || LPAD(n, 8, '0'),
+           '4' || TO_CHAR(dt, 'YY') || LPAD(seq_block * 10000000 + n, 11, '0'),
+           kind,
+           CASE WHEN parent_code IS NOT NULL THEN parent_code || LPAD(n, 8, '0') END,
+           'CA' || LPAD(n, 8, '0'),
+           first_name, last_name, first_name || ' ' || last_name,
+           CASE WHEN code = 'CA' THEN cp_seed.national_id(n) END,
+           'Active', 'THB', 0, dt, dt, 'SEED', 'SEED'
+      FROM cp_seed_n CROSS JOIN roles
+     WHERE code IN ('CA', 'BA', 'SA')
+        OR (code IN ('BB', 'SC') AND cohort IN ('converged', 'sme'))
+        OR (code = 'SB' AND cohort IN ('split', 'family', 'sme'))
+        OR (code = 'SD' AND cohort = 'sme');
+
+    INSERT INTO cp_address (
+      row_id, addr_line1, subdistrict_th, district_th, province_th, zipcode,
+      country_cd, modification_num, created, last_upd, created_by, last_upd_by
+    )
+    WITH locations AS (
+      SELECT 'AR' AS code, 13 AS street, 7 AS unit_no, 12 AS villages, -1 AS zip_delta FROM dual
+      UNION ALL SELECT 'AB', 19, 11, 9, 0 FROM dual
+      UNION ALL SELECT 'AC', 23, 5, 8, 3 FROM dual
+    )
+    SELECT code || LPAD(n, 8, '0'),
+           TO_CHAR(MOD(n * street, 199) + 1) || '/' || TO_CHAR(MOD(n * unit_no, 40) + 1)
+             || ' หมู่ ' || TO_CHAR(MOD(n, villages) + 1),
+           z.subdistrict_th, z.district_th, z.province_th, z.zipcode,
+           'TH', 0, dt, dt, 'SEED', 'SEED'
+      FROM cp_seed_n CROSS JOIN locations
+      JOIN cp_seed_zip z ON z.rn = MOD(n + zip_delta, z.cnt) + 1
+     WHERE code <> 'AC' OR cohort IN ('converged', 'sme');
+
+    INSERT INTO cp_accnt_addr (row_id, account_id, address_id, addr_type_cd, modification_num, created, last_upd)
+    WITH links AS (
+      SELECT 'LK' AS code, 'CA' AS acct, 'AR' AS addr, 'Primary' AS kind FROM dual
+      UNION ALL SELECT 'LB', 'BA', 'AB', 'Billing' FROM dual
+      UNION ALL SELECT 'LC', 'BB', 'AC', 'Billing' FROM dual
+    )
+    SELECT code || LPAD(n, 8, '0'), acct || LPAD(n, 8, '0'), addr || LPAD(n, 8, '0'),
+           kind, 0, dt, dt
+      FROM cp_seed_n CROSS JOIN links
+     WHERE code <> 'LC' OR cohort IN ('converged', 'sme');
+
+    INSERT INTO cp_bill_profile (row_id, account_id, bill_cycle, payment_method, bill_lang, modification_num, created, last_upd)
+    SELECT 'BP' || LPAD(n, 8, '0'), 'BA' || LPAD(n, 8, '0'),
+           LPAD(MOD(n, 28) + 1, 2, '0'),
+           CASE MOD(n, 3) WHEN 0 THEN 'Cash' WHEN 1 THEN 'Direct Debit' ELSE 'Credit Card' END,
+           'TH', 0, dt, dt
+      FROM cp_seed_n
+    UNION ALL
+    SELECT 'BQ' || LPAD(n, 8, '0'), 'BB' || LPAD(n, 8, '0'),
+           LPAD(MOD(n, 28) + 1, 2, '0'), 'Direct Debit', 'TH', 0, dt, dt
+      FROM cp_seed_n
+     WHERE cohort IN ('converged', 'sme');
+
+    -- One decimal line digit after the seven-digit customer number. Even
+    -- at one million this cannot enter the 069 prefix used by purchases.
+    INSERT INTO cp_asset_instance (
+      row_id, service_account_id, asset_num, msisdn, status_cd, product_name,
+      modification_num, created, last_upd
+    )
+    WITH lines AS (
+      SELECT 'AI' AS code, 'SA' AS svc, 1 AS line_no, NULL AS product FROM dual
+      UNION ALL SELECT 'AJ', 'SA', 2, 'Family Share' FROM dual
+      UNION ALL SELECT 'AK', 'SB', 3, '5G Net 499' FROM dual
+      UNION ALL SELECT 'AL', 'SC', 4, 'Fibre 1 Gbps' FROM dual
+      UNION ALL SELECT 'AM', 'SD', 5, '5G Max' FROM dual
+      UNION ALL SELECT 'AN', 'SD', 6, '4G Unlimited' FROM dual
+    )
+    SELECT code || LPAD(n, 8, '0'), svc || LPAD(n, 8, '0'),
+           'AST' || LPAD(n, 8, '0') || TO_CHAR(line_no),
+           CASE MOD(n + line_no, 3) WHEN 0 THEN '06' WHEN 1 THEN '08' ELSE '09' END
+             || LPAD(n, 7, '0') || TO_CHAR(line_no),
+           CASE WHEN line_no = 1 AND MOD(n, 23) = 0 THEN 'Suspend - Debt' ELSE 'Active' END,
+           CASE
+             WHEN line_no = 2 AND cohort = 'sme' THEN '5G Net 499'
+             WHEN line_no > 1 THEN product
+             WHEN '&seed_profile' = 'mixed' THEN
+               CASE MOD(n, 3) WHEN 0 THEN '4G Unlimited' WHEN 1 THEN '5G Net 499' ELSE '5G Max' END
+             ELSE
+               CASE MOD(n, 5) WHEN 0 THEN '5G Max' WHEN 1 THEN '5G Net 499'
+                 WHEN 2 THEN '4G Unlimited' WHEN 3 THEN 'Fibre 1 Gbps' ELSE 'Family Share' END
+           END,
+           0, dt, dt
+      FROM cp_seed_n CROSS JOIN lines
+     WHERE line_no = 1
+        OR (line_no = 2 AND cohort IN ('shared', 'family', 'converged', 'sme'))
+        OR (line_no = 3 AND cohort IN ('split', 'family', 'sme'))
+        OR (line_no = 4 AND cohort IN ('converged', 'sme'))
+        OR (line_no IN (5, 6) AND cohort = 'sme');
+
+    SELECT n_billing + SUM(CASE WHEN cohort IN ('converged', 'sme') THEN 2 ELSE 1 END),
+           n_services + SUM(CASE WHEN cohort = 'sme' THEN 4 WHEN cohort IN ('individual', 'shared') THEN 1 ELSE 2 END),
+           n_lines + SUM(CASE WHEN cohort = 'sme' THEN 6 WHEN cohort = 'individual' THEN 1
+                              WHEN cohort IN ('shared', 'split') THEN 2 ELSE 3 END)
+      INTO n_billing, n_services, n_lines
+      FROM cp_seed_n;
+    COMMIT;
+  END LOOP;
 
   SELECT COUNT(*) INTO n_actual FROM cp_account WHERE account_type = 'Customer';
   IF n_actual <> n_seed THEN
@@ -517,32 +374,32 @@ BEGIN
   END IF;
 
   SELECT COUNT(*) INTO n_actual FROM cp_account WHERE account_type = 'Billing';
-  IF n_actual <> n_seed + n_mod20 THEN
-    RAISE_APPLICATION_ERROR(-20011, 'billing accounts ' || n_actual || ' <> ' || (n_seed + n_mod20));
+  IF n_actual <> n_billing THEN
+    RAISE_APPLICATION_ERROR(-20011, 'billing accounts ' || n_actual || ' <> ' || n_billing);
   END IF;
 
   SELECT COUNT(*) INTO n_actual FROM cp_account WHERE account_type = 'Service';
-  IF n_actual <> n_seed + n_mod10_5 + n_mod20 THEN
-    RAISE_APPLICATION_ERROR(-20012, 'service accounts ' || n_actual || ' <> ' || (n_seed + n_mod10_5 + n_mod20));
+  IF n_actual <> n_services THEN
+    RAISE_APPLICATION_ERROR(-20012, 'service accounts ' || n_actual || ' <> ' || n_services);
   END IF;
 
   SELECT COUNT(*) INTO n_actual FROM cp_asset_instance;
-  IF n_actual <> n_seed + n_mod10_0 + n_mod10_5 + n_mod20 THEN
-    RAISE_APPLICATION_ERROR(-20013, 'assets ' || n_actual || ' <> ' || (n_seed + n_mod10_0 + n_mod10_5 + n_mod20));
+  IF n_actual <> n_lines THEN
+    RAISE_APPLICATION_ERROR(-20013, 'assets ' || n_actual || ' <> ' || n_lines);
   END IF;
 
   SELECT COUNT(*) INTO n_actual FROM cp_address;
-  IF n_actual <> (n_seed * 2) + n_mod20 THEN
+  IF n_actual <> n_seed + n_billing THEN
     RAISE_APPLICATION_ERROR(-20014, 'addresses ' || n_actual);
   END IF;
 
   SELECT COUNT(*) INTO n_actual FROM cp_accnt_addr;
-  IF n_actual <> (n_seed * 2) + n_mod20 THEN
+  IF n_actual <> n_seed + n_billing THEN
     RAISE_APPLICATION_ERROR(-20015, 'links ' || n_actual);
   END IF;
 
   SELECT COUNT(*) INTO n_actual FROM cp_bill_profile;
-  IF n_actual <> n_seed + n_mod20 THEN
+  IF n_actual <> n_billing THEN
     RAISE_APPLICATION_ERROR(-20016, 'billing profiles ' || n_actual);
   END IF;
 
@@ -597,7 +454,7 @@ BEGIN
 
   SELECT COUNT(*) INTO n_bad
     FROM cp_asset_instance
-   WHERE NOT REGEXP_LIKE(msisdn, '^0[689][0-9]{8}$');
+   WHERE NOT REGEXP_LIKE(msisdn, '^0[689][0-9]{8}$') OR msisdn LIKE '069%';
   SELECT COUNT(*) INTO n_actual FROM cp_asset_instance;
   SELECT COUNT(DISTINCT msisdn) INTO n_dist FROM cp_asset_instance;
   IF n_bad <> 0 OR n_actual <> n_dist THEN
@@ -650,25 +507,16 @@ BEGIN
   END IF;
 
   SELECT COUNT(*) INTO n_bad
-    FROM cp_seed_n s
-   WHERE NOT EXISTS (
+    FROM cp_account s
+   WHERE s.account_type = 'Customer' AND NOT EXISTS (
      SELECT 1 FROM cp_accnt_addr l
-      WHERE l.account_id = 'CA' || LPAD(s.n, 8, '0')
+      WHERE l.account_id = s.row_id
         AND l.addr_type_cd = 'Primary'
    );
   IF n_bad <> 0 THEN
     RAISE_APPLICATION_ERROR(-20029, 'customer is missing a primary address');
   END IF;
-END;
-/
-
-COMMIT;
-
-DECLARE
-  nxt NUMBER;
-BEGIN
-  SELECT MAX(TO_NUMBER(SUBSTR(account_num, 4, 11))) + 1 INTO nxt FROM cp_account;
-  EXECUTE IMMEDIATE 'ALTER SEQUENCE cp_account_num_seq RESTART START WITH ' || nxt;
+  EXECUTE IMMEDIATE 'ALTER SEQUENCE cp_account_num_seq RESTART START WITH ' || (n_max + 1);
 END;
 /
 
@@ -684,8 +532,9 @@ SELECT 'telco-odl: sample name=' || a.name
 
 DROP PACKAGE cp_seed;
 DROP TABLE cp_seed_zip PURGE;
-DROP TABLE cp_seed_n PURGE;
+DROP TABLE cp_seed_n;
 
+PROMPT telco-odl: gathering Oracle table and index statistics
 BEGIN
   DBMS_STATS.GATHER_SCHEMA_STATS(ownname => 'CPDB', cascade => TRUE);
 END;
@@ -711,11 +560,17 @@ BEGIN
   IF n_max >= 90000000000 THEN
     RAISE_APPLICATION_ERROR(-20041, 'CP_ACCOUNT_NUM_SEQ maxvalue is not below 90000000000');
   END IF;
+  SELECT COUNT(*) INTO n_tab FROM dba_tables
+   WHERE owner = 'CPDB' AND (last_analyzed IS NULL OR num_rows IS NULL);
+  IF n_tab > 0 THEN
+    RAISE_APPLICATION_ERROR(-20042, 'missing optimizer statistics on ' || n_tab || ' CPDB tables');
+  END IF;
 END;
 /
 
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 500 VERIFY OFF
 SELECT 'telco-odl: init complete'
+    || ' profile=&seed_profile'
     || ' accounts=' || (SELECT COUNT(*) FROM cp_account WHERE account_type = 'Customer')
     || ' cp_account=' || (SELECT COUNT(*) FROM cp_account)
     || ' cp_address=' || (SELECT COUNT(*) FROM cp_address)

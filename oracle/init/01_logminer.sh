@@ -11,6 +11,8 @@ if [ -f "${MARKER}" ]; then
   return 0
 fi
 
+source "${INIT_DIR}/sql/seed-config.sh" || exit 1
+
 if [ -z "${ORACLE_HOME:-}" ]; then
   echo "telco-odl: ORACLE_HOME is not set"
   exit 1

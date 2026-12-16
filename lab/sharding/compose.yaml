@@ -1,0 +1,24 @@
+name: telco-sharding-lab
+services:
+  cfg:
+    image: mongo:8.0
+    command: [mongod, --configsvr, --replSet, cfg, --port, "27017", --bind_ip_all, --wiredTigerCacheSizeGB, "0.25", --oplogSize, "128"]
+  s1:
+    image: mongo:8.0
+    command: [mongod, --shardsvr, --replSet, s1, --port, "27017", --bind_ip_all, --wiredTigerCacheSizeGB, "0.25", --oplogSize, "128"]
+  s2:
+    image: mongo:8.0
+    command: [mongod, --shardsvr, --replSet, s2, --port, "27017", --bind_ip_all, --wiredTigerCacheSizeGB, "0.25", --oplogSize, "128"]
+  router:
+    image: mongo:8.0
+    command: [mongos, --configdb, cfg/cfg:27017, --bind_ip_all]
+  client:
+    build: .
+    environment:
+      CUSTOMERS: ${CUSTOMERS:-10000}
+      OPS: ${OPS:-10000}
+      USERS: ${USERS:-16}
+
+networks:
+  default:
+    internal: true

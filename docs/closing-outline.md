@@ -14,7 +14,7 @@ A telco can move one channel at a time. Oracle CustomerProfileDB stays the syste
 - A nightly batch exports a file to FTP.
 - Ten to twenty legacy apps read that file.
 - RAC and Data Guard can scale Oracle and fail it over. Both are real.
-- The pain is cost, complexity, and how long that takes before the next campaign or a new channel.
+- Ask how much spare capacity the CRM has during a promotion and which freshness limits apply.
 
 ## 3. Three phases
 
@@ -35,7 +35,7 @@ A telco can move one channel at a time. Oracle CustomerProfileDB stays the syste
 
 - No channel has to leave Oracle for the lift to finish.
 - The nightly file is still there for the apps that have not moved.
-- RAC would absorb a busy night. It would not be ready by Friday.
+- Compare the lead time and cost of adding capacity to each design with the customer's team.
 - The proof of value measures CDC's effect on Oracle against limits the customer sets.
 
 ## 6. Phase 2, when a read path is ready
@@ -80,7 +80,7 @@ Watch อัง's phone.
 - The maintenance window: Oracle path cannot reach the database. Flip MyTelco to MongoDB and the reads stay. A purchase pauses. Flip it back.
 - CDC impact: the same load, CDC running and CDC paused. CPU, redo per minute, and the join. Running minus paused.
 - Oracle CPU: the live share of the cores the container may use. 100 is all of them.
-- Phase 2: the SQL query. Phase 3: an add-on while Oracle is down, 0 lost, a fourth read-only member.
+- Phase 2: the SQL query. Phase 3: an add-on while Oracle is down, reconciliation after recovery, then secondary read distribution.
 
 ## 9. Measured numbers
 
@@ -88,7 +88,9 @@ Measured on a laptop demo. Not a production benchmark.
 
 - Read the CDC impact card and the capacity card from the run in the room. Oracle CPU is a share of the cores the container may use. 100 is all of them.
 - Failover among the three voters is the number on the election timer. mongo4 cannot be elected.
-- Lost stays 0 while Oracle is down and after it returns, once phase 3 is writing.
+- Read the probe recovery time separately from the election. Verify actual add-on assets after the outbox drains.
+- Compare legacy p95 and digital throughput at the same offered rate. Report errors and drops, including runs where Oracle is faster.
+- Explain why [Oracle Duality](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/create-json-relational-duality-view.html) assembles documents on demand, while the snapshot and Customer 360 need refresh work.
 - Do not quote a CPU figure from an older one-core scale.
 
 ## 10. What you need, and what MongoDB gives

@@ -8,7 +8,7 @@ ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 DEMO := $(ROOT)/scripts/demo.sh
 LITE ?= 0
 
-.PHONY: help up-local down reset status smoke kill-primary add-node
+.PHONY: help up-local down reset status smoke kill-primary add-node prepare-oracle prepare-campaign benchmark
 
 help:
 	@printf '%s\n' \
@@ -19,6 +19,9 @@ help:
 		'make smoke         Run scripts/smoke-test.sh.' \
 		'make kill-primary  Stop the current MongoDB primary and let the set elect another.' \
 		'make add-node      Add mongo4 as a read-only member with no vote.' \
+		'make prepare-oracle  Add the optional Duality view and refresh the Oracle JSON snapshot.' \
+		'make prepare-campaign  Backfill synthetic billing and loyalty fields on existing profiles.' \
+		'make benchmark     Run matched k6 lanes and save CSVs under bench/results.' \
 		'make help          Show this list.'
 
 up-local:
@@ -60,3 +63,12 @@ add-node:
 
 smoke:
 	@$(ROOT)/scripts/smoke-test.sh
+
+prepare-oracle:
+	@docker compose exec -T api node src/prepare-campaign.js oracle
+
+prepare-campaign:
+	@docker compose exec -T api node src/prepare-campaign.js mongo
+
+benchmark:
+	@node bench/run.mjs

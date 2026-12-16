@@ -19,6 +19,8 @@ load_env() {
   while IFS= read -r line || [ -n "${line}" ]; do
     case "${line}" in
       ''|\#*) continue ;;
+      SEED_ACCOUNTS=*) [ -n "${SEED_ACCOUNTS:-}" ] && continue ;;
+      SEED_PROFILE=*) [ -n "${SEED_PROFILE:-}" ] && continue ;;
     esac
     if [[ "${line}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
       export "${line}"
@@ -222,7 +224,7 @@ wait_oracle() {
 }
 
 wait_snapshot() {
-  local deadline=$((SECONDS + 1200))
+  local deadline=$((SECONDS + 1200 + SEED_GRACE_SECONDS))
   local last_beat=-1
   echo "Waiting for the CDC snapshot to land in telco_raw."
   while [ "${SECONDS}" -lt "${deadline}" ]; do
@@ -252,7 +254,7 @@ wait_snapshot() {
       last_beat=${SECONDS}
       echo "  snapshot still running (${SECONDS}s)"
       print_connectors || true
-      counts_match || true
+      echo "${matched}"
     fi
     sleep 8
   done
@@ -566,13 +568,25 @@ PY
 }
 
 cmd_ready() {
-  local deadline=$((SECONDS + 600))
+  local deadline=$((SECONDS + 600 + SEED_GRACE_SECONDS))
   local base="http://127.0.0.1:${ODL_PORT:-3000}"
   echo "Waiting until Customer 360, search, the SQL schema, and the API are ready."
   ensure_sql_tools
   while [ "${SECONDS}" -lt "${deadline}" ]; do
     local census=""
-    census="$(mongo_eval 'const db360 = db.getSiblingDB("telco_odl"); const n = db360.customer360.countDocuments(); const schemas = db360.getCollection("__sql_schemas").countDocuments({_id:"customer360"}); const persona = db360.customer360.findOne({_id:"CA00000020"}, {name:1}); print(n + "|" + schemas + "|" + ((persona && persona.name) || ""));' 2>/dev/null | tail -1 || true)"
+    census="$(mongo_eval '
+      const db360 = db.getSiblingDB("telco_odl");
+      const n = db360.customer360.countDocuments();
+      const schemas = db360.getCollection("__sql_schemas").countDocuments({_id:"customer360"});
+      const persona = db360.customer360.findOne({_id:"CA00000020"});
+      const probe = db360.customer360.findOne({_id:"CA00000010"});
+      const lines = (doc) => (doc?.billingAccounts ?? []).flatMap(b =>
+        b.serviceAccounts.flatMap(s => s.assets.map(a => a.rowId)));
+      const ids = lines(persona);
+      const ready = ["AI00000020", "AJ00000020", "AL00000020"].every(id => ids.includes(id))
+        && lines(probe).includes("AJ00000010");
+      print(n + "|" + schemas + "|" + (ready ? persona.name : ""));
+    ' 2>/dev/null | tail -1 || true)"
     local count schemas name
     count="${census%%|*}"
     local rest="${census#*|}"
@@ -581,7 +595,7 @@ cmd_ready() {
     if [ "${schemas}" != "1" ]; then
       ensure_sql_schema || true
     fi
-    if [ "${count:-0}" -gt 0 ] 2>/dev/null \
+    if [ "${count:-0}" -ge "${SEED_ACCOUNTS}" ] 2>/dev/null \
       && [ "${schemas}" = "1" ] \
       && [ "${name}" = "อัง นาคินทร์" ] \
       && connectors_running >/dev/null \
@@ -638,6 +652,14 @@ main() {
     return 1
   fi
   shift
+  case "${cmd}" in
+    check|up|ready)
+      source "${ROOT}/oracle/init/sql/seed-config.sh" || return 1
+      # Allow an extra second per 100 customers above the laptop size for
+      # each of the CDC snapshot and the Customer 360 projection.
+      SEED_GRACE_SECONDS=$((SEED_ACCOUNTS > 20000 ? (SEED_ACCOUNTS - 20000) / 100 : 0))
+      ;;
+  esac
   case "${cmd}" in
     up) cmd_up "$@" ;;
     check) cmd_check "$@" ;;

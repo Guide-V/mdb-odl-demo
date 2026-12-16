@@ -275,7 +275,7 @@ function field(row, name) {
   return row[name] ?? row[name.toLowerCase()];
 }
 
-// The legacy 8-join, grouped into the Customer 360 shape the phone already renders.
+// The legacy join, grouped into the Customer 360 shape the phone already renders.
 // Used when the presenter is on Phase 1 and the read really is Oracle.
 export function legacyCustomer(rows) {
   const usable = (rows || []).filter((row) => row && !row.error && field(row, "CA_ID"));
@@ -311,6 +311,7 @@ export function legacyCustomer(rows) {
     accountId: field(first, "CA_ID"),
     accountNo: field(first, "CA_NUM"),
     name: field(first, "CA_NAME"),
+    status: field(first, "CA_STATUS"),
     nationalId: field(first, "NATIONAL_ID"),
     billingAccounts: [...billing.values()].map((account) => ({
       rowId: account.rowId,

@@ -461,8 +461,8 @@ $("btn-scale").addEventListener("click", async () => {
   }
   const quiet = body.votes === 0 && body.priority === 0;
   $("scale-note").textContent = quiet
-    ? `${body.host} is ${body.state}. Read-only, no vote. The voters stay an odd number, so this node adds read capacity and cannot be elected. This is not sharding.`
-    : `${body.host} is ${body.state}. Reads now spread across secondaries. This is not sharding. The data is still one copy. Sharding is the Atlas story.`;
+    ? `${body.host} is ${body.state}. Read-only, no vote. Run Secondary reads again and check which nodes served the traffic. This is not sharding.`
+    : `${body.host} is ${body.state}. Check the member configuration.`;
 });
 
 paintCapacity();
@@ -474,11 +474,13 @@ function paintDrill(body) {
   drillUi.mongo = body.mongo || drillUi.mongo;
   drillUi.oracle = body.oracle || drillUi.oracle;
   const orders = body.orders;
-  if (orders && orders.accepted != null) {
-    $("orders-accepted").textContent = String(orders.accepted);
-    $("orders-synced").textContent = String(orders.synced);
-    $("orders-lost").textContent = String(orders.lost);
-    document.body.classList.toggle("lost", orders.lost !== 0);
+  if (orders) {
+    $("orders-accepted").textContent = orders.accepted ?? "–";
+    $("orders-synced").textContent = orders.synced ?? "–";
+    $("orders-waiting").textContent = orders.unavailable ? "–" : orders.pending + orders.retrying;
+    $("orders-caption").textContent = orders.unavailable ? "Queue unavailable."
+      : orders.unclassified ? `${orders.unclassified} unknown statuses. Check the outbox.`
+      : "The queue includes accounts and purchases. Check purchases separately after Oracle returns.";
   }
   const mongo = drillUi.mongo;
   if (mongo.phase === "electing" && mongo.startedAt) {
@@ -489,15 +491,19 @@ function paintDrill(body) {
     $("election-timer").classList.remove("idle");
     $("election-timer").textContent = `${(mongo.electionMs / 1000).toFixed(1)}s`;
     $("election-caption").textContent = mongo.newPrimary
-      ? `New primary ${mongo.newPrimary}. The app kept serving.`
+      ? `New primary ${mongo.newPrimary}.`
       : "Election finished.";
+  } else if (mongo.phase === "timed-out") {
+    $("election-caption").textContent = "Election not confirmed within 25 seconds.";
   }
   if (mongo.phase === "rejoining") {
     $("election-caption").textContent = `${mongo.stopped} is rejoining the set.`;
   }
   $("mongo-reads").textContent = mongo.phase === "idle"
     ? ""
-    : `Customer 360 reads during the election: ${mongo.readsOk || 0} served, ${mongo.readsFailed || 0} failed.`;
+    : `Primary read probe: ${mongo.readProbePhase}. ${mongo.readsFailed} failed attempts.` +
+      (mongo.readRecoveryMs == null ? "" : ` First success ${mongo.readRecoveryMs} ms after stop request.`) +
+      (mongo.readInterruptionMs == null ? "" : ` Observed interruption ${mongo.readInterruptionMs} ms.`);
   const oracle = drillUi.oracle;
   const shown = document.querySelector("[data-phase][aria-pressed='true']")?.dataset.phase || "live";
   const oracleLabel = {
@@ -543,7 +549,7 @@ $("btn-maintenance").addEventListener("click", () => {
   const shown = document.querySelector("[data-phase][aria-pressed='true']")?.dataset.phase || "live";
   $("maintenance-note").textContent = shown === "1"
     ? "Maintenance window. Leave a channel on Oracle and it cannot reach the database. Flip that channel to MongoDB and home, the bill, the balance, the lines, and search stay up. Purchases pause: there is no outbox yet. At a real cutover, CDC is re-pointed to the new 26ai."
-    : "Phase 3 keeps the write. The outbox holds it until Oracle is back. Lost stays at zero.";
+    : "The outbox holds pending purchases. Reconcile after Oracle returns.";
   postDrill("/api/drills/kill-oracle");
 });
 $("btn-restore-oracle").addEventListener("click", () => postDrill("/api/drills/restore-oracle"));

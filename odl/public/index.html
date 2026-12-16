@@ -95,7 +95,7 @@
             <p id="legacy-case-body"></p>
           </article>
         </div>
-        <p class="hint arch-fair">Oracle stays the system of record. RAC and Data Guard can scale it and fail it over. What moves on this diagram is cost, complexity, and time.</p>
+        <p class="hint arch-fair">Oracle stays the system of record. The channel switches change where profiles are read. RAC and Data Guard are not running on this laptop.</p>
       </article>
     </section>
 
@@ -106,7 +106,7 @@
       </div>
       <aside class="hood">
         <h2>Under the hood</h2>
-        <p>CustomerProfileDB on Oracle AI Database 26ai is still the system of record. Debezium LogMiner streams the six CPDB tables through Kafka into <code>telco_raw</code>. A projector rebuilds <code>telco_odl.customer360</code>. The grey cells are the same values repeated by an 8-join. RAC and Data Guard can scale and protect Oracle. They take licences, specialist time, and a change window. The ODL is how a new channel moves first.</p>
+        <p>Debezium streams six Oracle tables through Kafka into <code>telco_raw</code>. The projector stores the assembled profile in <code>telco_odl.customer360</code>. Grey cells show repeated values in the legacy join. Use Capacity to compare this document with Oracle SQL, JSON Duality or stored JSON.</p>
       </aside>
       <aside class="picker">
         <label for="search">Find a customer</label>
@@ -301,13 +301,50 @@
       </div>
       <aside class="hood">
         <h2>Under the hood</h2>
-        <p>Oracle CPU is a share of the cores the container may use, so 100 is all of them. This container has no CPU cap, so that is every core on the machine. The CDC card reads that share, redo from <code>v$sysstat</code>, and one run of the lifted app's join. RAC can absorb a busy night. Standing it up is a project, not a Friday afternoon.</p>
+        <p>Each path replays the same customer IDs over HTTP while Oracle also serves five legacy joins per second. Oracle SQL reads the fields the workload needs. Duality builds JSON from rows. The optional JSON snapshot is a point-in-time copy. MongoDB reads a CDC projection. Billing and loyalty are synthetic fixtures, with no simulated network delay.</p>
       </aside>
       <article class="sheet peak">
         <header>
-          <h2>Capacity</h2>
-          <p class="hint" id="load-caption">Oracle stays the system of record. These readings are from this machine. Nothing is projected.</p>
+          <h2>8 PM promotion · Can the CRM keep up?</h2>
+          <p class="hint" id="load-caption">Compare the same 100 customers with five legacy Oracle reads per second in the background. Watch the legacy p95 as digital traffic moves.</p>
         </header>
+        <form id="campaign" class="campaign-controls">
+          <label>Customer request<select id="campaign-workload">
+            <option value="profile">Profile and all lines</option>
+            <option value="lookup">Account lookup</option>
+            <option value="eligibility">5G roaming eligibility</option>
+            <option value="enriched">Profile + billing + loyalty</option>
+          </select></label>
+          <label>Oracle 26ai<select id="campaign-oracle">
+            <option value="oracle">Indexed SQL</option>
+            <option value="duality">JSON Duality</option>
+            <option value="snapshot">Stored JSON snapshot</option>
+          </select></label>
+          <label>MongoDB<select id="campaign-mongo">
+            <option value="mongo">Primary</option>
+            <option value="secondary">Secondary reads</option>
+          </select></label>
+          <label>Digital requests/s<select id="campaign-rate">
+            <option>10</option><option selected>100</option><option>250</option>
+          </select></label>
+          <button id="campaign-start" type="submit">Run both paths</button>
+          <button id="campaign-stop" type="button" disabled>Stop</button>
+          <button id="campaign-save" type="button" disabled>CSV</button>
+        </form>
+        <p class="hint" role="status" id="campaign-message">10 seconds per path. Each run checks response parity first. The starting path alternates.</p>
+        <progress id="campaign-progress" aria-label="Campaign progress" value="0" max="20"></progress>
+        <div class="scroll">
+          <table id="campaign-results">
+            <thead><tr><th>Digital path</th><th>OK/s</th><th>p95 ms</th><th>p99 ms</th><th>Legacy p95 ms</th><th>Oracle CPU</th><th>Errors / drops</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="hint">Browser timings include HTTP. Counts include both lanes. Drops are missed starts, not database errors. CPU is a container share, not utilization of Oracle Free's 2 CPU, 2 GB RAM allowance. Local results only.</p>
+        <details id="campaign-detail" hidden>
+          <summary>Matched response for อัง</summary>
+          <pre id="campaign-example" class="result"></pre>
+        </details>
+        <p class="hint" id="campaign-health"></p>
         <article class="legacy-card" id="capacity-card">
           <h3>Oracle CPU</h3>
           <p id="capacity-body" class="hint">Oracle CPU is a share of the cores this container may use. 100 is all of them.</p>
@@ -321,29 +358,31 @@
         <div class="peak-actions">
           <button type="button" id="btn-scale" class="ghost">Add a node</button>
         </div>
-        <p id="scale-note" class="hint">Adding a node adds a read-only member with no vote. The voters stay mongo1, mongo2, and mongo3, an odd number, so the new node adds read capacity and cannot be elected. It does not split the data. Sharding, which does, is the Atlas story.</p>
+        <p id="scale-note" class="hint">Choose Secondary reads, run once, then add mongo4 and repeat. Compare the serving nodes in each run. Secondary data can lag. Writes stay on the primary. Sharding is a separate lab.</p>
       </article>
     </section>
 
     <section id="panel-fail" class="panel" data-panel="fail" hidden>
       <div class="why">
-        <p><strong>Why an ODL</strong> Customers still get an answer when one side is down. Orders wait. They do not vanish.</p>
-        <p><strong>Why MongoDB</strong> A replica set elects a new primary in seconds. Oracle can do this with RAC and Data Guard. Standing that up costs more and takes longer.</p>
+        <p><strong>CRM maintenance</strong> Check which channels can still read and which purchases are waiting for Oracle.</p>
+        <p><strong>Primary failure</strong> Compare the election with recovery of a primary-only customer read. This does not test RAC or Data Guard.</p>
       </div>
       <aside class="hood">
         <h2>Under the hood</h2>
-        <p>Kill sends <code>SIGKILL</code> to the current primary container. The timer stops when a survivor's <code>hello</code> reports a different primary. The voters are mongo1, mongo2, and mongo3. mongo4 is read-only, with votes 0 and priority 0, so an election cannot choose it and the voting count stays odd. <code>electionTimeoutMillis</code> is 4 seconds. Killing Oracle does not touch the Customer 360 read. New accounts stay in the outbox as <code>RETRYING</code> and <code>MERGE</code> when the listener is back. Lost counts an accepted order that is neither synced, pending, nor retrying.</p>
+        <p>The election ends when another member reports a new primary. An independent read probe has a 500 ms deadline. Reconciliation compares purchases in Customer 360 with the outbox and add-on rows in Oracle. A top-up touches an existing line and cannot be independently verified.</p>
       </aside>
       <article class="sheet">
         <header>
           <h2>Orders</h2>
-          <p class="hint" id="orders-caption">Accepted is every order the ODL took. Lost should stay at zero through both drills.</p>
+          <p class="hint" id="orders-caption">The queue includes accounts and purchases. Check purchases separately after Oracle returns.</p>
         </header>
         <div class="stats orders">
-          <div><span id="orders-accepted">0</span><small>Accepted</small></div>
-          <div><span id="orders-synced">0</span><small>Synced</small></div>
-          <div><span id="orders-lost">0</span><small>Lost</small></div>
+          <div><span id="orders-accepted">–</span><small>Outbox</small></div>
+          <div><span id="orders-synced">–</span><small>Synced</small></div>
+          <div><span id="orders-waiting">–</span><small>Waiting</small></div>
         </div>
+        <button type="button" id="btn-reconcile">Reconcile purchases</button>
+        <p id="reconciliation" role="status" class="hint"></p>
       </article>
       <div class="compare">
         <article class="sheet">
@@ -377,6 +416,13 @@
           <p id="drill-customer" class="odl-status"></p>
         </article>
       </div>
+      <article class="sheet">
+        <h2>What happens when CDC stops?</h2>
+        <p>Pause the Oracle source for 10 seconds and increment the version on อัง’s first line. Her plan stays the same. Watch Customer 360 catch up after the source resumes.</p>
+        <button id="btn-cdc-drill" type="button">Pause and resume CDC</button>
+        <p class="hint" id="cdc-drill-message" role="status"></p>
+        <p id="cdc-marker" class="odl-status"></p>
+      </article>
     </section>
 
     <section id="panel-path" class="panel" data-panel="path" hidden>
@@ -391,7 +437,7 @@
       <article class="sheet path">
         <h2>Three steps, in this order</h2>
         <ol class="path-list">
-          <li><strong>Read offload.</strong> The legacy screens stay. Promo-night reads move to Customer 360. Oracle keeps the headroom RAC would have been bought for.</li>
+          <li><strong>Read offload.</strong> Move campaign reads to Customer 360. Check whether this protects legacy response times at peak traffic.</li>
           <li><strong>Writes through the ODL.</strong> New channels commit here and get an account number. The outbox keeps CustomerProfileDB honest until you choose to stop writing a given module.</li>
           <li><strong>Retire one legacy module at a time.</strong> Create Account is the first. The next endpoint moves only after this one has run in production, not as a big-bang cut-over.</li>
         </ol>
@@ -404,6 +450,7 @@
   </div>
   <script src="/phone.js"></script>
   <script src="/app.js"></script>
+  <script type="module" src="/campaign.js"></script>
   <script type="module" src="/architecture.js"></script>
   <script src="/legacy.js"></script>
   <script type="module" src="/guide.js"></script>

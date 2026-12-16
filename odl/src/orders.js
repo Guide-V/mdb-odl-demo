@@ -1,23 +1,28 @@
-// Accepted orders are outbox documents. Lost is whatever is neither
-// synced, waiting, nor queued. The drills exist to keep that at zero.
-
-export function orderCounts(events) {
-  let synced = 0;
-  let retrying = 0;
-  let pending = 0;
-  for (const event of events || []) {
-    if (event.status === "DONE") synced += 1;
-    else if (event.status === "RETRYING") retrying += 1;
-    else if (event.status === "PENDING") pending += 1;
+// A queue can tell us how much work remains, not whether a purchase was lost.
+export function queueSummary(groups) {
+  if (!groups) {
+    return {
+      unavailable: true, accepted: null, synced: null, retrying: null,
+      pending: null, unclassified: null, lost: null,
+    };
   }
-  const accepted = (events || []).length;
-  return {
-    accepted,
-    synced,
-    retrying,
-    pending,
-    lost: accepted - synced - retrying - pending,
-  };
+  const counts = { accepted: 0, synced: 0, retrying: 0, pending: 0, unclassified: 0, lost: null };
+  for (const { _id, count } of groups) {
+    counts.accepted += count;
+    if (_id === "DONE") counts.synced += count;
+    else if (_id === "RETRYING") counts.retrying += count;
+    else if (_id === "PENDING") counts.pending += count;
+    else counts.unclassified += count;
+  }
+  return counts;
+}
+
+// Preserve the original status-only helper's API for callers using event arrays.
+// Its legacy "lost" field means unclassified, not independently verified loss.
+export function orderCounts(events) {
+  const counts = queueSummary((events || []).map(({ status }) => ({ _id: status, count: 1 })));
+  const { unclassified, ...summary } = counts;
+  return { ...summary, lost: unclassified };
 }
 
 export function containerName(host) {

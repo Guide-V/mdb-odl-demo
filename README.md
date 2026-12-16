@@ -1,6 +1,21 @@
 # Telco · Operational Data Layer demo (Oracle CustomerProfileDB + MongoDB)
 
-A laptop demo of how MongoDB runs **alongside** a telco's legacy Oracle CRM estate as an Operational Data Layer (ODL). The room watches one customer, **อัง นาคินทร์**, use a self-care app while Oracle has a bad night. The phone is the left half of the screen. The right half is the machinery, titled "What's happening behind her phone".
+At 8 PM a telco launches a promotion. Can it serve the extra traffic without slowing the CRM? Follow **อัง นาคินทร์** on the left, then open **Capacity** on the right. Compare Oracle 26ai and MongoDB serving the same customers while Oracle continues handling legacy reads.
+
+### Run the comparison
+Start with `make up-local` on a fresh installation (prerequisites below). If the stack is already up and uses the source bind mounts, run `docker compose restart api projector` and reload the page. There is no need to reset volumes.
+
+1. Open [Capacity](http://localhost:3000) and select **Profile and all lines**. **Run both paths** checks the first 100 seeded IDs against live Oracle SQL, then runs two 10-second HTTP windows. One path serves the digital traffic at a time. The legacy lane stays on Oracle at five reads per second. No phone switch is changed.
+2. Compare successful reads/s, digital p95 and p99, legacy p95, container CPU, errors and dropped starts. Repeat in reverse order (automatic on the next click). **CSV** exports all windows on this page. These are browser timings on a shared machine, not engine benchmarks.
+3. Compare a single account lookup, the full line profile, and 5G roaming eligibility (active customer, active 5G line, no active ASEAN roaming). **Profile + billing + loyalty** uses local synthetic feeds. Oracle paths compose them at request time. MongoDB embeds them at projection time. On pre-existing volumes run `make prepare-campaign` to backfill the fixtures.
+4. Optional: `make prepare-oracle` adds a read-only JSON Relational Duality view and refreshes a keyed JSON snapshot in CPDB. Duality reads current rows. The snapshot is not maintained automatically. Refresh it after source changes. The preparation time, CDC work and extra storage are outside the read timer. None of these commands drops tables.
+5. Choose **Secondary reads**, run once, add a node if absent, then repeat. The counts come from the actual selected servers. Secondary reads can lag. The phone still uses the primary. For distributed reads **and writes**, use the [isolated sharding lab](lab/sharding/README.md).
+
+For a repeatable run, use `make benchmark` with Node 22.13+ and Docker. `PREFLIGHT_ONLY=1 make benchmark` checks a sample without starting k6. See [workloads and CSV columns](bench/README.md). Set `SEED_ACCOUNTS` and `ODL_PORT` in the shell if they differ from the defaults. The benchmark does not read `.env`.
+
+**Data profiles.** First startup defaults to `SEED_PROFILE=laptop` and `SEED_ACCOUNTS=20000`. For a new volume, `SEED_PROFILE=mixed SEED_ACCOUNTS=100000 make up-local` models 55% individual, 30% family, 12% converged and 3% SME accounts per 100. These are synthetic assumptions. The generator accepts 20 to 1,000,000; the browser comparison needs at least 100. Plan storage, memory and snapshot time separately for larger runs. Existing volumes are not reseeded by changing `.env`.
+
+**Scope.** [Oracle 26ai Free](https://www.oracle.com/database/free/faq/) limits foreground processing to two CPUs, RAM to 2 GB and user data to 12 GB. Docker CPU share is relative to container-allowed cores, not saturation of that edition. The laptop uses one Oracle instance, MongoDB Enterprise and a shared host. It does not benchmark RAC, Active Data Guard, production HA or cost. The [decision log](spec.md) sets out what the results mean.
 
 The app is **MyTelco**, an invented brand. It is Thai by default, with an English toggle. Home, bill, add-ons, top-up, and plan search all read her Customer 360 document (plan search uses a small catalog collection and `lucene.thai`). A purchase commits to that document and the outbox together, then sync-back merges it into CustomerProfileDB. The call-centre tab looks her up with the same Thai search and shows the same document, live.
 
@@ -8,13 +23,13 @@ The Architecture tab tells the story in three phases. Keys **1**, **2**, **3**, 
 
 | Phase | What moves | What stays |
 |---|---|---|
-| **1 · Lift and shift, ODL alongside** | The critical app moves to Oracle 26ai on its normal Oracle/JDBC driver. No code changes. CDC fills an Operational Data Layer beside it. Nothing reads from the ODL until someone flips a channel. MyTelco and the call centre each have a switch. It starts on Oracle. Flip one channel to MongoDB, and flip it back. | Every channel keeps the same code and the same JDBC driver. The 10–20 legacy apps still read the nightly batch file over FTP. There is no outbox yet. |
+| **1 · Lift and shift, ODL alongside** | The hypothetical lifted app keeps JDBC. The demo channels use pooled node-oracledb or the MongoDB driver. Flip either profile path independently. | Legacy reports still read the nightly batch file over FTP. Purchases pause. |
 | **2 · Move read paths when ready** | The channels read the ODL. A reporting-style app, such as the billing report, moves from the FTP file to a read-only SQL query through the MongoDB SQL Interface (Enterprise Advanced, JDBC, MongoSQL SQL-92, schema from the SQL Schema Builder), when that app is ready. | The other legacy apps stay on the nightly file. The lifted app does not change. Oracle stays the system of record. |
 | **3 · Y-loading** | Channels write to MongoDB first. An outbox syncs those writes back to Oracle. Legacy modules retire one at a time. The next one calls the versioned Customer 360 API, `GET /api/v1/customers/{id}`, with the key `odl-demo`. A call with no key gets 401. | Oracle stays the system of record. RAC and Data Guard still exist. The pain is cost, complexity, and time to scale. |
 
 Everything runs in Docker Compose: Oracle AI Database 26ai Free (`container-registry.oracle.com/database/free:latest`, Release 23.26.4.0.0), Kafka (KRaft), Kafka Connect (Debezium + MongoDB connector), a 3-node MongoDB 8.3 Enterprise replica set (a fourth, read-only, non-voting node is added live) with community `mongot` for Search, and a small Node.js ODL service with a web UI. The SQL Interface billing read needs that Enterprise server, the SQL Schema Builder, and the MongoDB JDBC driver.
 
-Name search is MongoDB Search on that `mongot`, with the `lucene.thai` analyzer. Sharding is not running here. Widening the replica set spreads reads. Splitting the data is still the Atlas story, and the screen says so.
+Name search is MongoDB Search on `mongot` with the `lucene.thai` analyzer. The main stack is not sharded. Adding a secondary only helps reads routed to it.
 
 > **Data:** fully synthetic. Tables model a generic legacy customer-profile database (accounts, addresses, account–address links, zipcodes, billing profiles, asset instances), trimmed to the columns the demo uses. No customer data is included.
 
@@ -26,7 +41,7 @@ The replica set has three voting members, mongo1, mongo2, and mongo3. mongo4, wh
 
 ```
 Phase 1  lift and shift, ODL alongside. Reads stay on Oracle until a channel is flipped.
-  MyTelco and the call centre  --Oracle/JDBC, same driver-->  Oracle 26ai
+  MyTelco and the call centre  --node-oracledb-->  Oracle 26ai
   Oracle --LogMiner--> Debezium --> Kafka --> telco_raw --> projector --> customer360
   customer360 is filled. Nothing reads it until a switch moves.
   Oracle export --> FTP nightly file --> 10-20 legacy apps
@@ -66,7 +81,7 @@ The machinery behind phase 2 and phase 3:
 * **Landing zone (`telco_raw`)** – one collection per CustomerProfileDB table, kept 1:1 with Oracle by the MongoDB Kafka sink (`RdbmsHandler` applies Debezium inserts, updates and deletes).
 * **Curated ODL (`telco_odl.customer360`)** – one document per Customer Account. It embeds the address and zipcode, the billing accounts with their billing profile and address, the service accounts, and every subscription (asset instance). Indexed on mobile numbers, national ID, CA number and BA number. It also has a Thai-analyzer search index for name search. Purchases and the eSIM field live under `extensions`, which the projector keeps when CDC rebuilds the document. The self-care home (plan, remaining data and minutes, bill, balance, lines) is derived from that document on read.
 * **Catalog (`telco_odl.catalog`)** – a handful of plans, add-ons, top-ups, and the promo. Search is `$search` with `lucene.thai`. No vector index and no external API.
-* **Projector** – batches change events (200 ms), resolves each one to its Customer Account (for example address → account-address link → account → CA), then rebuilds the affected documents with 7 bulk reads. It saves its resume token and does a full catch-up rebuild on a cold start.
+* **Projector** – batches change events (200 ms), resolves each one to its Customer Account, and rebuilds CRM fields with six bulk reads. It sets only the fields it owns, preserving concurrent channel purchases. It saves its resume token and does a full catch-up rebuild on a cold start.
 * **Write path** – validates the request with the legacy phase-1 and phase-2 rules (subset), then looks up the zipcode **from the ODL**. It allocates a legacy-format account number (`4 + YY + 11-digit seq`, from a counter starting at 90 000 000 000 so it cannot collide with the Oracle sequence). Finally, it writes `customer360` + `outbox` in one transaction.
 * **Sync-back** – claims outbox events with a lease and `MERGE`s `CP_ADDRESS`, `CP_ACCOUNT` and `CP_ACCNT_ADDR` (the legacy `createAccount` service write order) in one Oracle transaction. It retries with exponential backoff.
 
@@ -147,7 +162,7 @@ The click-by-click script is `docs/demo-script.md`. The room watches อัง's
 
 **3 · The three phases.** Open **Architecture**. Keys 1, 2, 3, and 0 (Live).
 
-Phase 1: the lifted app and every channel keep reading Oracle, same code, same JDBC driver. CDC fills the ODL beside them, and nothing reads it until a switch moves. MyTelco and the call centre each have a switch. It starts on Oracle. Flip one channel to MongoDB, then flip it back. The legacy billing report stays on last night's file. Oracle CPU on the diagram and on Capacity is a share of the cores the container may use. 100 is all of them. This container has no CPU cap, so that is every core on the machine.
+Phase 1: the lifted app stays on Oracle. CDC fills the ODL. MyTelco and the call centre each have a switch. Flip one profile path to MongoDB, then flip it back. The legacy billing report stays on last night's file. Use Capacity for comparable HTTP measurements, not the individual promo tap.
 
 **Oracle maintenance window**, in phase 1. With the switch on Oracle, MyTelco shows it cannot reach the database. Flip MyTelco to MongoDB. Home, the bill, the balance, the lines, the call centre, and Thai search stay up. A purchase pauses, because this phase has no outbox yet. Flip the switch back. The caption says that at a real cutover, CDC is re-pointed to the new 26ai.
 
@@ -159,13 +174,13 @@ Phase 2: the channels read the ODL. The billing report runs `SELECT name, accoun
 
 Phase 3: Y-loading. The outbox syncs writes back to Oracle. Legacy modules retire one at a time. The legacy case tool calls `GET /api/v1/customers/CA00000020` with the key `odl-demo`. A call with no key gets 401. The fourth member is read-only, with no vote. AMP, below, is this write path only.
 
-**4 · Kill primary.** The election timer is on the right. Her phone keeps the last screen, with at most a brief retry, and no error page. Restore the node when the room has seen the new primary.
+**4 · Kill primary.** Compare election time with the first successful primary-only probe and failed attempts. A cached phone screen does not prove availability. Restore the node. In **When things fail**, the separate CDC drill pauses the source, bumps the version of `AI00000020`, waits 10 seconds and resumes it. Compare the marker with Customer 360. If the API stops mid-drill, check the source in Kafka Connect and resume it if paused.
 
-**5 · Kill Oracle.** Her balance is still there. She buys the eSIM add-on. The chip says activating (`RETRYING` in the outbox). Lost stays 0. Restore Oracle. The chip flips to active with no reload. The call-centre card matches.
+**5 · Kill Oracle.** In phase 3, buy the eSIM add-on while Oracle is down. The chip says activating. Restore Oracle and wait for the queue to drain. **Reconcile purchases** compares customer orders, outbox events and Oracle add-on assets. Top-ups lack individual Oracle receipts. Unavailable, empty and partial checks are not zero-loss claims.
 
 **6 · A tile with no release.** **Add eSIM / 5G add-on** on the document. A new tile appears on her phone. Oracle's tables do not change shape.
 
-**7 · Add a node.** On Capacity, add a fourth MongoDB node as a read-only member with no vote (`votes: 0`, `priority: 0`). The voters stay three, an odd number, so the node adds read capacity and an election cannot choose it. Say that this is not sharding. She claims the promo again and is still fast.
+**7 · Add a node.** Repeat the secondary workload before and after adding the fourth non-voting member. Check node counts, optime gaps and delivered throughput. This is not sharding.
 
 **8 · The path from here.** Phase 1 fills the ODL and leaves the reads on Oracle. Phase 2 moves a read path when that channel is ready. Phase 3 writes through the ODL, then retires one legacy module at a time. A second region is Data Guard or GoldenGate on one side and another replica set or Atlas global clusters on the other. This laptop is one region. The slide outline that matches this screen is `docs/closing-outline.md`.
 

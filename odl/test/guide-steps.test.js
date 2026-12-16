@@ -10,6 +10,7 @@ const ORDER = [
   "morning",
   "search",
   "phase-1",
+  "campaign",
   "flip-on",
   "flip-off",
   "maintenance",
@@ -19,9 +20,16 @@ const ORDER = [
   "phase-2",
   "billing",
   "kill-primary",
+  "rejoin",
+  "cdc-gap",
   "phase-3",
   "api",
   "node",
+  "spread",
+  "outage",
+  "buy",
+  "recover",
+  "reconcile",
 ];
 
 function selectorLives(selector) {
@@ -62,7 +70,8 @@ test("every step target is in the DOM for the phase that step belongs to", () =>
 
 test("the talk track stays fair and does not invent a figure", () => {
   const spoken = GUIDE_STEPS.map((step) => `${step.click} ${step.say} ${step.command || ""}`).join("\n");
-  assert.equal(/duality|true cache|vector search|mongodb-compatible/i.test(spoken), false);
+  assert.equal(/true cache|vector search|mongodb-compatible|lost stays at zero/i.test(spoken), false);
+  assert.match(GUIDE_STEPS.find((step) => step.id === "campaign").say, /legacy p95/);
   assert.match(GUIDE_STEPS.find((step) => step.id === "node").say, /read-only, with no vote/);
   assert.match(GUIDE_STEPS.find((step) => step.id === "cdc").say, /0 to 100/);
   assert.equal(/\b\d+(\.\d+)?\s*(ms|%|points)\b/.test(spoken), false);

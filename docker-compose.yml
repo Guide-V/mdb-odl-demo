@@ -30,6 +30,7 @@ services:
       CPDB_PASSWORD: ${CPDB_PASSWORD:-Cpdb26ai}
       DBZ_PASSWORD: ${DBZ_PASSWORD:-Dbz26ai1}
       SEED_ACCOUNTS: ${SEED_ACCOUNTS:-20000}
+      SEED_PROFILE: ${SEED_PROFILE:-laptop}
     volumes:
       - oracle-data:/opt/oracle/oradata
       # setup: from-scratch database creation. startup: the published image is
@@ -42,7 +43,8 @@ services:
     shm_size: "1gb"
     mem_limit: 4g
     healthcheck:
-      test: ["CMD", "/opt/oracle/checkDBStatus.sh"]
+      # Keep Connect from snapshotting partially committed seed batches.
+      test: ["CMD-SHELL", "test -f /opt/oracle/oradata/.telco-odl-init && /opt/oracle/checkDBStatus.sh"]
       interval: 30s
       timeout: 20s
       retries: 40
